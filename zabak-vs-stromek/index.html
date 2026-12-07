@@ -19,15 +19,36 @@ const cv = document.getElementById("c");
 const ctx = cv.getContext("2d");
 const TAU = Math.PI * 2;
 const FONT = 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Trebuchet MS", system-ui, sans-serif';
-const LEVELS = [
-  { name: "Malý stromek", place: "Zasněžená vesnice", size: 0.8, hp: 10, speed: 75, extra: 60, dash: false, jumpy: false, throw3: false,
-    obs: [["ginger", 0.1, 0.14, 40], ["snowman", 0.46, 0.22, 26], ["stump", 0.6, 0.8, 22], ["rock", 0.3, 0.78, 24], ["gifts", 0.84, 0.1, 24]] },
-  { name: "Velký stromek", place: "Zamrzlý rybník", size: 1.3, hp: 20, speed: 80, extra: 90, dash: true, jumpy: true, throw3: true,
-    obs: [["igloo", 0.07, 0.42, 40], ["snowman", 0.5, 0.48, 28], ["ice", 0.36, 0.18, 26], ["ice", 0.62, 0.82, 26], ["rock", 0.18, 0.88, 30],
-          ["rock", 0.8, 0.16, 28], ["ice", 0.88, 0.75, 22]] },
+/* 15 levelů ve třech světech po pěti; každý pátý je boss.
+   scene: vesnice | rybnik | hory. Překážky levelu 1 a 6 jsou ručně, ostatní
+   se rozházejí náhodně, ale pokaždé stejně (seeded). */
+const NAMES = [
+  "Malý stromek", "Stromek Píchálek", "Smrček Bručoun", "Jedlička Ježatá", "Velký stromek",
+  "Ledový smrček", "Stromek Klouzálek", "Borovice Bouchačka", "Jedle Dělostřelkyně", "Obří stromek",
+  "Horský smrk", "Stromek Kanonýr", "Smrk Vichřice", "Stromisko Strašisko", "KRÁL STROMEK",
 ];
+const SCENES = ["vesnice", "rybnik", "hory"];
+const SCENE_NAME = { vesnice: "Zasněžená vesnice", rybnik: "Zamrzlý rybník", hory: "Sněžné hory" };
+const OBS_TYPES = { vesnice: ["snowman", "stump", "rock"], rybnik: ["ice", "rock", "snowman", "ice"], hory: ["rock", "stump", "ice", "rock"] };
+const SIZES = [0.8, 0.9, 1, 1.05, 1.3, 0.95, 1, 1.1, 1.15, 1.4, 1.1, 1.15, 1.2, 1.3, 1.6];
+const LEVELS = NAMES.map((name, i) => {
+  const t = i / 14, boss = i % 5 === 4;
+  return {
+    name, boss, scene: SCENES[(i / 5) | 0], size: SIZES[i],
+    hp: Math.round(8 + i * 1.5) + (boss ? 4 : 0),
+    speed: 70 + i * 3, extra: 50 + i * 5,
+    dash: i >= 3, jumpy: i >= 4,
+    cannonCd: 3.2 - t * 1.7, ballSpd: 230 + t * 170, spread2: i >= 2, spread3: i >= 6,
+    gifts: i >= 9 ? 2 : 1, giftSpd: 45 + i * 5, holdT: 1 + i * 0.06,
+    house: [0, 2, 5, 7, 11].includes(i) ? (i < 5 ? "ginger" : "igloo") : null,
+    obs: i === 0 ? [["ginger", 0.1, 0.14, 40], ["snowman", 0.46, 0.22, 26], ["stump", 0.6, 0.8, 22], ["rock", 0.3, 0.78, 24], ["stump", 0.84, 0.1, 24]]
+      : i === 5 ? [["igloo", 0.07, 0.42, 40], ["snowman", 0.5, 0.48, 28], ["ice", 0.36, 0.18, 26], ["ice", 0.62, 0.82, 26], ["rock", 0.18, 0.88, 30],
+                   ["rock", 0.8, 0.16, 28], ["ice", 0.88, 0.75, 22]]
+      : null,
+  };
+});
 const OBS_Y = 1.6;
-let level = 0, obstacles = [], house = null;
+let level = 0, sel = 0, nejdal = 0, lockFlash = 0, obstacles = [], house = null;
 const HIDE_T = 4, HIDE_CD = 6;
 const isHouse = (o) => o.type === "ginger" || o.type === "igloo";
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -37,19 +58,22 @@ const pick = (arr) => arr[(Math.random() * arr.length) | 0];
 let W, H, DPR, S, HORIZON, TOP, BOT, LEFT, RIGHT, CROAK_R;
 let bg, stars = [], flakes = [];
 let state = "menu", paused = false, gt = 0, time = 0, endT = 0, shake = 0;
-let frog, tree, parts = [], waves = [], shots = [], gifts = [], giftT = 0, heartT = 0, banner = null;
-const POWER_T = 6;
-/* rekordy: osobní nejlepší čas a síň slávy (top 3) pro každý level */
+let frog, tree, parts = [], waves = [], shots = [], pickups = [], monsters = [], starT = 0, heartT = 0, banner = null, eatenOnce = false;
+const POWER_T = 6, SWING_T = 0.2, CHEW_T = 2.4;
+/* rekordy: osobní nejlepší čas a síň slávy (top 3) pro každý level,
+   a nejvyšší vyhraný level (ten odemyká další) */
 const HRA = (lv) => `zabak-vs-stromek/level-${lv + 1}`;
+const NEJDAL = "zabak-vs-stromek/nejdal";
 const bests = LEVELS.map(() => 0);
 const sinSlavy = LEVELS.map(() => []);
+const odemceno = () => Math.min(LEVELS.length, nejdal + 1);
 async function nactiRekordy() {
+  nejdal = (await Rekordy.osobni(NEJDAL))?.hodnota ?? 0;
   for (let i = 0; i < LEVELS.length; i++) {
     bests[i] = (await Rekordy.osobni(HRA(i)))?.hodnota ?? 0;
     sinSlavy[i] = await Rekordy.top(HRA(i), 3);
   }
 }
-nactiRekordy();
 addEventListener("hrac-zmena", nactiRekordy);
 
 /* ---------- ozdoby na stromku (x, y, barva) ---------- */
@@ -89,7 +113,9 @@ function buildScenery() {
   const g = bg.getContext("2d");
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-  if (level === 1) pondScenery(g, r);
+  const scene = LEVELS[level].scene;
+  if (scene === "rybnik") pondScenery(g, r);
+  else if (scene === "hory") mountainScenery(g, r);
   else {
   // obloha
   let gr = g.createLinearGradient(0, 0, 0, HORIZON + 40 * S);
@@ -246,8 +272,71 @@ function pondScenery(g, r) {
   }
 }
 
+function mountainScenery(g, r) {
+  // obloha při západu slunce
+  let gr = g.createLinearGradient(0, 0, 0, HORIZON + 40 * S);
+  gr.addColorStop(0, "#160f3a"); gr.addColorStop(0.5, "#5e3577"); gr.addColorStop(0.85, "#d8766a"); gr.addColorStop(1, "#f4b169");
+  g.fillStyle = gr; g.fillRect(0, 0, W, HORIZON + 80 * S);
+  const sx = W * 0.3, sy = HORIZON - 6 * S, sr = 58 * S;
+  gr = g.createRadialGradient(sx, sy, sr * 0.6, sx, sy, sr * 3.5);
+  gr.addColorStop(0, "rgba(255,210,140,0.55)"); gr.addColorStop(1, "rgba(255,210,140,0)");
+  g.fillStyle = gr; g.fillRect(sx - sr * 3.5, sy - sr * 3.5, sr * 7, sr * 7);
+  g.fillStyle = "#ffd59a"; g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
+  // dvě řady velkých hor se sněhovými čepicemi
+  [["#4b3b7a", "#d8cdef", 1, 0], ["#2c2856", "#eee8fb", 0.75, 26]].forEach(([c, snow, k, off]) => {
+    for (let x = -80 * S; x < W + 80 * S; x += (90 + r() * 80) * S * k) {
+      const h = (110 + r() * 120) * S * k, w = h * (0.75 + r() * 0.4), y = HORIZON + (12 + off) * S;
+      g.fillStyle = c; g.beginPath(); g.moveTo(x - w, y); g.lineTo(x, y - h); g.lineTo(x + w, y); g.fill();
+      g.fillStyle = snow; g.beginPath();
+      g.moveTo(x - w * 0.3, y - h * 0.7); g.lineTo(x, y - h); g.lineTo(x + w * 0.3, y - h * 0.7);
+      g.lineTo(x + w * 0.12, y - h * 0.63); g.lineTo(x - w * 0.04, y - h * 0.72); g.lineTo(x - w * 0.16, y - h * 0.64); g.fill();
+    }
+  });
+  // smrkový les
+  for (let i = 0; i < W / (14 * S); i++) {
+    const x = r() * W, y = HORIZON + (30 + r() * 12) * S, h = (28 + r() * 30) * S;
+    g.fillStyle = "#1b1d3e"; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.3, y); g.lineTo(x - h * 0.3, y); g.fill();
+    g.fillStyle = "rgba(240,230,255,0.85)"; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.1, y - h * 0.68); g.lineTo(x - h * 0.1, y - h * 0.68); g.fill();
+  }
+  // sníh s růžovým nádechem od západu
+  gr = g.createLinearGradient(0, HORIZON + 30 * S, 0, H);
+  gr.addColorStop(0, "#f7eef6"); gr.addColorStop(1, "#cbc4e4");
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, H);
+  for (let x = 0; x <= W + 10; x += 10) g.lineTo(x, HORIZON + 38 * S - 10 * S * Math.sin(x * 0.008 + 1));
+  g.lineTo(W, H); g.fill();
+  for (let i = 0; i < W * H / 9000; i++) {
+    const x = r() * W, y = HORIZON + 40 * S + r() * (H - HORIZON);
+    g.fillStyle = r() < 0.5 ? "rgba(255,255,255,0.9)" : "rgba(180,160,230,0.45)";
+    g.fillRect(x, y, 2, 2);
+  }
+  // řada zasněžených balvanů – horní hranice hřiště
+  const fy = TOP - 8 * S;
+  for (let x = -10 * S; x < W + 30 * S; x += (36 + r() * 16) * S) {
+    const rw = (18 + r() * 8) * S, rh = (12 + r() * 6) * S;
+    g.fillStyle = "#6f6a8e"; g.beginPath(); g.ellipse(x, fy, rw, rh, 0, 0, TAU); g.fill();
+    g.fillStyle = "#fbf8ff"; g.beginPath(); g.ellipse(x - 2 * S, fy - rh * 0.45, rw * 0.85, rh * 0.55, 0, 0, TAU); g.fill();
+  }
+}
+
+/* rozházené překážky levelu – pokaždé stejně, ne přes start žabáka a stromku */
+function levelObs(i) {
+  const L = LEVELS[i];
+  if (L.obs) return L.obs;
+  const r = seeded(101 + i * 17), types = OBS_TYPES[L.scene], out = [];
+  if (L.house) out.push(r() < 0.5 ? [L.house, 0.06, 0.4, 40] : [L.house, 0.5, 0.1, 40]);
+  const want = out.length + 4 + (i % 5) + (i >= 10 ? 1 : 0);
+  for (let k = 0; k < 300 && out.length < want; k++) {
+    const fx = 0.05 + r() * 0.9, fy = 0.08 + r() * 0.86, rad = 20 + r() * 10;
+    const free = (px, py, m) => Math.hypot(fx - px, (fy - py) * 0.6) > m;
+    if (!free(0.2, 0.55, 0.16) || !free(0.8, 0.48, 0.18)) continue;
+    if (!out.every(([, ox, oy, orr]) => free(ox, oy, (rad + orr) / 700 + 0.07))) continue;
+    out.push([types[(r() * types.length) | 0], fx, fy, rad]);
+  }
+  return out;
+}
+
 function buildObstacles() {
-  obstacles = LEVELS[level].obs.map(([type, fx, fy, r]) => ({
+  obstacles = levelObs(level).map(([type, fx, fy, r]) => ({
     type, x: LEFT + fx * (RIGHT - LEFT), y: TOP + 20 * S + fy * (BOT - TOP - 20 * S), r: r * S,
   }));
   house = obstacles.find(isHouse) || null;
@@ -409,6 +498,13 @@ const snd = {
   pop() { if (!AC) return; tone("sine", 600, 1400, 0.08, 0.15); },
   wind() { if (!AC) return; tone("sawtooth", 70, 170, 0.65, 0.07); },
   gift() { if (!AC) return; const t = AC.currentTime; [72, 76, 79, 84].forEach((m, i) => bell(mf(m + 12), t + i * 0.08, 0.6, 0.2)); },
+  swish() { if (!AC) return; const t = AC.currentTime; noise(t, 0.16, 0.3, 2400, sfx, "bandpass"); tone("sine", 900, 300, 0.12, 0.05, t); },
+  clang() { if (!AC) return; const t = AC.currentTime; bell(mf(pick([93, 95, 98])), t, 0.6, 0.28); bell(mf(86), t, 0.4, 0.15); },
+  boom() { if (!AC) return; const t = AC.currentTime; tone("sine", 120, 35, 0.45, 0.5, t); noise(t, 0.35, 0.45, 900, sfx, "lowpass"); },
+  fuse() { if (!AC) return; noise(AC.currentTime, 0.55, 0.07, 4500); },
+  chomp() { if (!AC) return; const t = AC.currentTime; tone("square", 300, 90, 0.12, 0.14, t); tone("square", 260, 80, 0.12, 0.12, t + 0.15); },
+  spit() { if (!AC) return; const t = AC.currentTime; tone("sine", 200, 900, 0.2, 0.28, t); noise(t, 0.15, 0.22, 1500, sfx, "bandpass"); },
+  pull() { if (!AC) return; tone("triangle", rand(300, 480), 560, 0.06, 0.06); },
   win() {
     if (!AC) return; const t = AC.currentTime;
     let tt = t;
@@ -450,17 +546,38 @@ function toggleMusic() {
 /* ---------- herní logika ---------- */
 function resetActors() {
   frog = { x: W * 0.24, y: (TOP + BOT) / 2 + 30 * S, vx: 0, vy: 0, kx: 0, ky: 0, face: 1, hop: 0,
-           lives: 3, inv: 0, cd: 0, cdMax: 0.45, croak: 0, blink: 2, superT: 0, hidden: false, hideT: 0, hideCd: 0 };
+           lives: 3, inv: 0, cd: 0, cdMax: 1.4, croak: 0, blink: 2, superT: 0, hidden: false, hideT: 0, hideCd: 0,
+           swing: 0, swCd: 0, eaten: null };
   tree = { x: W * 0.76, y: (TOP + BOT) / 2, vx: 0, vy: 0, kx: 0, ky: 0, hp: LEVELS[level].hp, maxHp: LEVELS[level].hp, size: LEVELS[level].size,
-           z: 0, stuck: 0, jumpCd: 1, side: 1, hit: 0, t: 0,
+           z: 0, stuck: 0, jumpCd: 1, side: 1, hit: 0, t: 0, aim: Math.PI, chargeT: 0, recoil: 0,
            face: -1, phase: 1, throwCd: 2.5, mode: "walk", modeT: 4, dx: 0, dy: 0, fallDir: 1, frozenT: 0 };
 }
 
+/* dárky – stromkovi pomocníci: skáčou za žabákem a když do nich vleze, sežerou ho */
+function spawnMonsters() {
+  monsters = [];
+  for (let i = 0; i < LEVELS[level].gifts; i++) {
+    let x = 0, y = 0;
+    for (let k = 0; k < 40; k++) {
+      x = rand(W * 0.42, RIGHT - 40 * S); y = rand(TOP + 40 * S, BOT - 10 * S);
+      if (Math.hypot(x - frog.x, y - frog.y) > 240 * S && Math.hypot(x - tree.x, y - tree.y) > 90 * S && !inObstacle(x, y, 30 * S)) break;
+    }
+    monsters.push({ x, y, kx: 0, ky: 0, mode: "sleep", sleepT: 3 + i * 3, hop: 0, open: 0, eatP: 0, chewT: 0, wob: 0, face: -1,
+                    c: ["#e53935", "#8e24aa", "#1e88e5"][i % 3] });
+  }
+}
+
+function menuPose() {
+  level = sel; buildScenery(); buildObstacles(); resetActors();
+  frog.y = BOT - 30 * S; tree.y = BOT - 10 * S; frog.x = W * 0.14; tree.x = W * 0.86;
+  monsters = []; shots = []; pickups = []; banner = null;
+}
+
 function startGame(lv) {
-  level = lv; buildScenery(); buildObstacles();
-  resetActors();
-  state = "play"; paused = false; time = 0; endT = 0; shake = 0;
-  parts = []; waves = []; shots = []; gifts = []; giftT = rand(12, 16); heartT = rand(14, 18); banner = null;
+  level = sel = lv; buildScenery(); buildObstacles();
+  resetActors(); spawnMonsters();
+  state = "play"; paused = false; time = 0; endT = 0; shake = 0; eatenOnce = false;
+  parts = []; waves = []; shots = []; pickups = []; starT = rand(12, 16); heartT = rand(14, 18); banner = null;
   showBanner(`Level ${lv + 1}: ${LEVELS[lv].name}!`);
 }
 
@@ -480,9 +597,9 @@ function burst(x, y, n, colors, spd, k = "dot", floor = null) {
 }
 
 function croak() {
-  if (frog.cd > 0 || state === "lose" || frog.hidden) return;
+  if (frog.cd > 0 || state === "lose" || frog.hidden || frog.eaten) return;
   const strong = frog.superT > 0, R = croakR();
-  frog.cdMax = strong ? 0.3 : 0.45; frog.cd = frog.cdMax; frog.croak = 0.45;
+  frog.cdMax = strong ? 0.9 : 1.4; frog.cd = frog.cdMax; frog.croak = 0.45;
   const mx = frog.x + frog.face * 6 * S, my = frog.y - 30 * S;
   waves.push({ x: frog.x, y: frog.y - 26 * S, t: 0, dur: 0.45, r: R, gold: strong });
   waves.push({ x: frog.x, y: frog.y - 26 * S, t: -0.1, dur: 0.45, r: R, gold: strong });
@@ -496,10 +613,13 @@ function croak() {
   const dx = tree.x - frog.x, dy = tree.y - frog.y;
   const d = Math.hypot(dx, dy * 1.2) || 1;
   if (d < R + 25 * S) damageTree(dx / d, (dy * 1.2) / d, strong ? 2 : 1);
+  if (state !== "play") return;
+  for (const m of monsters)
+    if (m.mode === "hop" && Math.hypot(m.x - frog.x, (m.y - frog.y) * 1.2) < R) bonkMonster(m, m.x > frog.x ? 1 : -1, 2.5);
 
   shots = shots.filter((s) => {
-    if (Math.hypot(s.x - frog.x, (s.y - frog.y) * 1.2) < R) {
-      burst(s.x, s.y - 25 * S, 10, [s.c, "#ffffff", "#ffd54f"], 160);
+    if (!s.mine && Math.hypot(s.x - frog.x, (s.y - frog.y) * 1.2) < R) {
+      burst(s.x, s.y - 25 * S, 10, ["#555", "#ffffff", "#ffd54f"], 160);
       snd.pop();
       return false;
     }
@@ -508,6 +628,119 @@ function croak() {
 }
 
 function croakR() { return CROAK_R * (frog.superT > 0 ? 1.4 : 1); }
+
+/* ---------- meč ---------- */
+function swordHits(x, y, r) {
+  const reach = (75 + (frog.superT > 0 ? 20 : 0)) * S;
+  const dx = (x - frog.x) * frog.face, dy = (y - frog.y) * 1.6;
+  return dx > -25 * S && Math.hypot(dx, dy) < reach + r;
+}
+
+function swing() {
+  if (frog.swCd > 0 || state !== "play" || frog.hidden || frog.eaten) return;
+  frog.swing = SWING_T; frog.swCd = 0.32;
+  snd.swish();
+  if (tree.z < 40 * S && swordHits(tree.x, tree.y, 50 * S * tree.size)) damageTree(frog.face, 0, frog.superT > 0 ? 2 : 1);
+  if (state !== "play") return;
+  for (const m of monsters) if (m.mode === "hop" && swordHits(m.x, m.y, 20 * S)) bonkMonster(m, frog.face, 3);
+}
+
+/* koule z kanónu odražená mečem letí zpátky do stromku */
+function deflect(s) {
+  const a = Math.atan2(tree.y - s.y, tree.x - s.x), v = Math.max(380 * S, Math.hypot(s.vx, s.vy) * 1.3);
+  s.vx = Math.cos(a) * v; s.vy = Math.sin(a) * v; s.mine = true; s.life = 3;
+  snd.clang();
+  addText("ODRAŽENO!", s.x, s.y - 60 * S, 24 * S, "#b3e5fc");
+  burst(s.x, s.y - 25 * S, 10, ["#ffffff", "#ffd54f", "#b3e5fc"], 200);
+}
+
+/* ---------- dárek-žrout ---------- */
+function bonkMonster(m, dir, t) {
+  m.mode = "sleep"; m.sleepT = t; m.kx = dir * 380 * S;
+  snd.thud();
+  addText("BONK!", m.x, m.y - 60 * S, 24 * S, "#fff59d");
+  burst(m.x, m.y - 20 * S, 10, ["#ffd54f", m.c, "#ffffff"], 180, "conf");
+}
+
+function swallow(m) {
+  m.mode = "eat"; m.eatP = 0; m.chewT = CHEW_T; m.open = 0; m.kx = m.ky = 0;
+  frog.eaten = m; frog.vx = frog.vy = frog.kx = frog.ky = 0; frog.swing = 0;
+  snd.chomp(); shake = Math.max(shake, 8 * S);
+  addText("HAM!", m.x, m.y - 80 * S, 34 * S, "#ffcdd2");
+  if (!eatenOnce) { eatenOnce = true; showBanner("Dárek tě sežral! Drž A, ať tě vyplivne!"); }
+}
+
+function spitOut(m) {
+  const dir = m.x < tree.x ? -1 : 1;   // vyplivne žabáka pryč od stromku
+  frog.eaten = null; frog.x = m.x + dir * 20 * S; frog.y = m.y + 6 * S; frog.face = dir;
+  frog.kx = dir * 700 * S; frog.ky = rand(-120, 120) * S; frog.inv = Math.max(frog.inv, 1.3);
+  m.mode = "sleep"; m.sleepT = 4; m.eatP = 0; m.kx = -dir * 200 * S;
+  snd.spit(); shake = Math.max(shake, 8 * S);
+  addText("PLIV!", m.x, m.y - 70 * S, 34 * S, "#c8ffb0");
+  burst(m.x, m.y - 25 * S, 16, ["#ffffff", "#c8ffb0", m.c], 240);
+}
+
+function updateMonsters(dt) {
+  const L = LEVELS[level];
+  for (const m of monsters) {
+    m.x += m.kx * dt; m.y += m.ky * dt;
+    m.kx *= Math.pow(0.02, dt); m.ky *= Math.pow(0.02, dt);
+    if (m.mode === "sleep") {
+      m.sleepT -= dt; m.hop = 0;
+      m.open += (0 - m.open) * Math.min(1, dt * 8);
+      if (m.sleepT <= 0 && state === "play") { m.mode = "hop"; addText("HAM?", m.x, m.y - 60 * S, 20 * S, "#ffcdd2"); }
+    } else if (m.mode === "hop") {
+      const dx = frog.x - m.x, dy = frog.y - m.y, d = Math.hypot(dx, dy * 1.3) || 1;
+      const was = Math.sin(m.hop) > 0;
+      m.hop += dt * 7;
+      const air = Math.sin(m.hop) > 0;
+      if (was && !air) parts.push({ k: "puff", x: m.x, y: m.y, vx: 0, vy: -8 * S, life: 0.4, max: 0.4, size: 7 * S, c: "#fff" });
+      if (air && !frog.hidden) {
+        const sp = L.giftSpd * S * 2 * (tree.frozenT > 0 ? 0.5 : 1);
+        m.x += (dx / d) * sp * dt; m.y += (dy / d) * sp * 0.8 * dt;
+      }
+      m.face = dx > 0 ? 1 : -1;
+      const want = d < 130 * S && !frog.hidden ? 1 : 0.15 + 0.1 * Math.sin(gt * 3);
+      m.open += (want - m.open) * Math.min(1, dt * 6);
+      if (!frog.hidden && !frog.eaten && frog.inv <= 0 && d < 36 * S) swallow(m);
+    } else if (m.mode === "eat") {
+      const holding = keys.KeyA;
+      m.eatP = clamp(m.eatP + (holding ? dt / L.holdT : -dt * 0.4), 0, 1);
+      m.wob += dt * (holding ? 28 : 6);
+      if (holding && Math.random() < dt * 8) snd.pull();
+      frog.x = m.x; frog.y = m.y;
+      m.chewT -= dt;
+      if (m.chewT <= 0) {
+        m.chewT = CHEW_T; snd.chomp();
+        addText("CHROUP!", m.x, m.y - 90 * S, 26 * S, "#ffcdd2");
+        loseLife();
+        if (state !== "play") { frog.eaten = null; frog.y += 30 * S; m.mode = "sleep"; m.sleepT = 99; continue; }
+      }
+      if (m.eatP >= 1) spitOut(m);
+    }
+    m.x = clamp(m.x, LEFT, RIGHT); m.y = clamp(m.y, TOP + 20 * S, BOT);
+    if (m.mode !== "eat") collideObs(m, 18 * S);
+  }
+}
+
+function fireCannon() {
+  const L = LEVELS[level], t = tree, ph = t.phase;
+  const offs = ph === 1 ? [0]
+    : ph === 2 ? (L.spread2 ? [-0.2, 0.2] : [0])
+    : L.spread3 ? [-0.3, 0, 0.3] : L.spread2 ? [-0.2, 0.2] : [0];
+  for (const o of offs) {
+    const a = t.aim + o;
+    shots.push({ x: t.x + Math.cos(a) * 50 * S * t.size, y: t.y + Math.sin(a) * 20 * S,
+                 vx: Math.cos(a) * L.ballSpd * S, vy: Math.sin(a) * L.ballSpd * S, life: 4, mine: false });
+  }
+  t.throwCd = (L.cannonCd - (ph - 1) * 0.35) * rand(0.85, 1.15);
+  t.recoil = 1; shake = Math.max(shake, 5 * S);
+  snd.boom();
+  addText("BUM!", t.x + Math.cos(t.aim) * 70 * S * t.size, t.y - 40 * S * t.size, 26 * S, "#ffcc80");
+  for (let i = 0; i < 8; i++)
+    parts.push({ k: "puff", x: t.x + Math.cos(t.aim) * 60 * S * t.size + rand(-8, 8) * S, y: t.y - 16 * S * t.size + rand(-8, 8) * S,
+                 vx: Math.cos(t.aim) * rand(30, 90) * S, vy: rand(-40, -10) * S, life: 0.7, max: 0.7, size: rand(6, 11) * S, c: "#fff" });
+}
 
 function phaseOf(hp) { const f = hp / tree.maxHp; return f > 0.66 ? 1 : f > 0.33 ? 2 : 3; }
 
@@ -530,14 +763,19 @@ function damageTree(nx, ny, dmg) {
   const ph = phaseOf(tree.hp);
   if (ph !== tree.phase) {
     tree.phase = ph;
-    showBanner(ph === 2 ? "Stromek se rozzlobil! Hází ozdoby!" : "Stromek zuří! Pozor na výpady!");
+    showBanner(ph === 2 ? "Stromek se rozzlobil! Kanón střílí víc!" : LEVELS[level].dash ? "Stromek zuří! Pozor na výpady!" : "Stromek zuří!");
   }
 }
 
 function hurtFrog(nx, ny) {
-  if (frog.inv > 0 || state !== "play" || frog.hidden) return;
-  frog.lives--; frog.inv = 1.6;
+  if (frog.inv > 0 || state !== "play" || frog.hidden || frog.eaten) return;
+  frog.inv = 1.6;
   frog.kx = nx * 520 * S; frog.ky = ny * 380 * S;
+  loseLife();
+}
+
+function loseLife() {
+  frog.lives--;
   shake = 12 * S;
   snd.hurt();
   addText("AU!", frog.x, frog.y - 80 * S, 28 * S, "#ff8a8a");
@@ -552,11 +790,13 @@ function win() {
   state = "win"; endT = 0;
   tree.fallDir = frog.x < tree.x ? 1 : -1; tree.z = 0;
   shots = [];
+  for (const m of monsters) { if (m.mode === "eat") spitOut(m); m.mode = "sleep"; m.sleepT = 99; }
   burst(tree.x, tree.y - 120 * S, 40, ["#ffd54f", "#e53935", "#1e88e5", "#43a047", "#ffffff"], 380, "conf");
   stopMusic(); snd.win();
   const cas = Math.round(time * 10) / 10;
   if (!bests[level] || cas < bests[level]) bests[level] = cas;
-  Rekordy.uloz(HRA(level), cas, { mensi: true }).then(nactiRekordy);
+  nejdal = Math.max(nejdal, level + 1);
+  Promise.all([Rekordy.uloz(HRA(level), cas, { mensi: true }), Rekordy.uloz(NEJDAL, level + 1)]).then(nactiRekordy);
 }
 
 function update(dt) {
@@ -569,7 +809,8 @@ function update(dt) {
   shake = Math.max(0, shake - dt * 40);
 
   frog.blink -= dt; if (frog.blink < 0) frog.blink = rand(2, 5);
-  frog.croak -= dt; frog.cd -= dt;
+  frog.croak -= dt; frog.cd -= dt; frog.swing -= dt; frog.swCd -= dt;
+  tree.recoil = Math.max(0, tree.recoil - dt * 4); lockFlash -= dt;
   tree.t += dt * (tree.frozenT > 0 && state === "play" ? 0.25 : 1); tree.hit -= dt;
   if (state === "play") {
     frog.superT -= dt; tree.frozenT -= dt;
@@ -609,7 +850,8 @@ function updatePlay(dt) {
   let iy = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
   const len = Math.hypot(ix, iy) || 1; ix /= len; iy /= len;
   frog.hideCd -= dt;
-  if (frog.hidden) {
+  if (frog.eaten) { ix = 0; iy = 0; }
+  else if (frog.hidden) {
     frog.hideT -= dt;
     if (ix !== 0 || iy > 0 || frog.hideT <= 0) leaveHouse(frog.hideT <= 0);
     else { ix = 0; iy = 0; }
@@ -620,8 +862,8 @@ function updatePlay(dt) {
   frog.x += (frog.vx + frog.kx) * dt; frog.y += (frog.vy + frog.ky) * dt;
   frog.kx *= Math.pow(0.01, dt); frog.ky *= Math.pow(0.01, dt);
   frog.x = clamp(frog.x, LEFT, RIGHT); frog.y = clamp(frog.y, TOP + 10 * S, BOT);
-  collideObs(frog, 20 * S);
-  if (house && !frog.hidden && frog.hideCd <= 0) {
+  if (!frog.eaten) collideObs(frog, 20 * S);
+  if (house && !frog.hidden && !frog.eaten && frog.hideCd <= 0) {
     const dp = doorPt();
     if (Math.hypot(frog.x - dp.x, (frog.y - dp.y) * 1.3) < 22 * S) enterHouse();
   }
@@ -633,7 +875,8 @@ function updatePlay(dt) {
   // --- stromek ---
   const t = tree, L = LEVELS[level], sz = t.size;
   let tx = frog.x, ty = frog.y;
-  if (frog.hidden) {
+  const away = frog.hidden || !!frog.eaten;   // žabák je schovaný nebo v dárku
+  if (away) {
     if (!t.wander || Math.hypot(t.x - t.wander.x, t.y - t.wander.y) < 30 * S)
       t.wander = { x: rand(LEFT + 60 * S, RIGHT - 60 * S), y: rand(TOP + 40 * S, BOT - 20 * S) };
     tx = t.wander.x; ty = t.wander.y;
@@ -642,7 +885,8 @@ function updatePlay(dt) {
   t.face = dx > 0 ? 1 : -1;
   const frac = t.hp / t.maxHp;
   const frozen = t.frozenT > 0;
-  const spd = (L.speed + (1 - frac) * L.extra) * S * (frozen ? 0.22 : 1) * (frog.hidden ? 0.5 : 1);
+  const spd = (L.speed + (1 - frac) * L.extra) * S * (frozen ? 0.22 : 1) * (away ? 0.5 : 1);
+  if (t.chargeT <= 0) t.aim = Math.atan2(frog.y - t.y, frog.x - t.x);   // při nabíjení kanón míří pořád stejně
   const er = 30 * S * sz;
   t.jumpCd -= dt;
   if (t.mode === "walk") {
@@ -675,16 +919,18 @@ function updatePlay(dt) {
       snd.boing();
       addText("HOP!", t.x, t.y - 210 * S * sz, 30 * S, "#fff59d");
     }
-    if (frozen || frog.hidden) { /* zmrzlý nebo zmatený stromek nehází ani nevyráží */ }
+    if (frozen || away) { /* zmrzlý nebo zmatený stromek nestřílí ani nevyráží */ }
     else if (t.phase === 3 && L.dash) {
       t.modeT -= dt;
       if (t.modeT <= 0 && t.mode === "walk") { t.mode = "wind"; t.modeT = 0.75; snd.wind(); addText("!", t.x, t.y - 225 * S * sz, 44 * S, "#ff5252"); }
     }
-    if (t.phase >= 2 && !frozen && !frog.hidden && t.mode === "walk") {
-      t.throwCd -= dt;
-      if (t.throwCd <= 0) {
-        throwBaubles(t.phase === 3 ? (L.throw3 ? [-0.32, 0, 0.32] : [-0.2, 0.2]) : [0]);
-        t.throwCd = t.phase === 3 ? rand(1.6, 2.2) : rand(2.0, 2.8);
+    if (!frozen && !away && t.mode === "walk") {
+      if (t.chargeT > 0) {
+        t.chargeT -= dt;
+        if (t.chargeT <= 0) fireCannon();
+      } else {
+        t.throwCd -= dt;
+        if (t.throwCd <= 0) { t.chargeT = 0.6; snd.fuse(); }
       }
     }
   } else if (t.mode === "jump") {
@@ -725,41 +971,61 @@ function updatePlay(dt) {
   const cdx = frog.x - t.x, cdy = (frog.y - t.y) * 1.6, cd = Math.hypot(cdx, cdy);
   if (cd < 58 * S * sz && t.z < 25 * S) hurtFrog(cdx / (cd || 1), (frog.y - t.y) / (cd || 1));
 
-  // ozdoby – střely
-  for (const s of shots) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; s.rot += dt * 8; }
+  // koule z kanónu
+  for (const s of shots) {
+    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+    if (Math.random() < dt * 25)
+      parts.push({ k: "puff", x: s.x, y: s.y - 25 * S, vx: 0, vy: -6 * S, life: 0.35, max: 0.35, size: 4 * S, c: "#fff" });
+    if (!s.mine && frog.swing > 0 && !frog.eaten && swordHits(s.x, s.y, 16 * S)) deflect(s);
+  }
   shots = shots.filter((s) => {
     if (s.life <= 0 || s.x < -30 || s.x > W + 30 || s.y < TOP - 20 * S || s.y > H + 20) return false;
-    if (inObstacle(s.x, s.y, 4 * S)) { burst(s.x, s.y - 25 * S, 10, [s.c, "#ffffff"], 160); snd.pop(); return false; }
-    if (Math.hypot(s.x - frog.x, (s.y - frog.y) * 1.3) < 28 * S) {
+    if (inObstacle(s.x, s.y, 4 * S)) { burst(s.x, s.y - 25 * S, 10, ["#555", "#ffffff"], 160); snd.pop(); return false; }
+    if (s.mine) {
+      for (const m of monsters)
+        if (m.mode === "hop" && Math.hypot(s.x - m.x, (s.y - m.y) * 1.3) < 30 * S) { bonkMonster(m, Math.sign(s.vx) || 1, 3); return false; }
+      if (t.z < 40 * S && Math.hypot(s.x - t.x, (s.y - t.y) * 1.3) < 55 * S * sz) {
+        const v = Math.hypot(s.vx, s.vy) || 1;
+        burst(s.x, s.y - 25 * S, 14, ["#b3e5fc", "#ffffff", "#ffd54f"], 220);
+        damageTree(s.vx / v, s.vy / v, 2);
+        return false;
+      }
+      return true;
+    }
+    if (!frog.eaten && Math.hypot(s.x - frog.x, (s.y - frog.y) * 1.3) < 28 * S) {
       const v = Math.hypot(s.vx, s.vy) || 1;
-      burst(s.x, s.y - 25 * S, 12, [s.c, "#ffffff"], 180);
+      burst(s.x, s.y - 25 * S, 12, ["#555", "#ffffff", "#ff8a65"], 180);
       hurtFrog(s.vx / v, s.vy / v);
       return false;
     }
     return true;
   });
+  if (state !== "play") { shots = []; return; }
 
-  // dárky (specialita) a srdíčka
-  giftT -= dt;
-  if (giftT <= 0) {
-    giftT = rand(18, 24);
-    if (!gifts.some((g) => g.kind === "gift")) spawnPickup("gift");
+  updateMonsters(dt);
+  if (state !== "play") return;
+
+  // kouzelné hvězdičky (specialita) a srdíčka
+  starT -= dt;
+  if (starT <= 0) {
+    starT = rand(18, 24);
+    if (!pickups.some((g) => g.kind === "star")) spawnPickup("star");
   }
   heartT -= dt;
   if (heartT <= 0) {
     heartT = rand(15, 20);
-    if (frog.lives < 3 && !gifts.some((g) => g.kind === "heart")) spawnPickup("heart");
+    if (frog.lives < 3 && !pickups.some((g) => g.kind === "heart")) spawnPickup("heart");
   }
-  for (const g of gifts) g.life -= dt;
-  gifts = gifts.filter((g) => {
+  for (const g of pickups) g.life -= dt;
+  pickups = pickups.filter((g) => {
     if (g.life <= 0) return false;
-    if (!frog.hidden && Math.hypot(g.x - frog.x, (g.y - frog.y) * 1.3) < 38 * S) {
+    if (!frog.hidden && !frog.eaten && Math.hypot(g.x - frog.x, (g.y - frog.y) * 1.3) < 38 * S) {
       if (g.kind === "heart") {
         frog.lives = Math.min(5, frog.lives + 1);
         snd.gift();
         addText("+1 ♥", g.x, g.y - 50 * S, 28 * S, "#ff8fab");
         burst(g.x, g.y - 15 * S, 14, ["#ff4d6d", "#ff8fab", "#ffffff"], 200);
-      } else openGift(g);
+      } else openStar(g);
       return false;
     }
     return true;
@@ -770,14 +1036,14 @@ function spawnPickup(kind) {
   for (let i = 0; i < 20; i++) {
     const x = rand(LEFT + 40 * S, RIGHT - 40 * S), y = rand(TOP + 40 * S, BOT - 10 * S);
     if (Math.hypot(x - tree.x, y - tree.y) > 260 * S && !inObstacle(x, y, 34 * S)) {
-      gifts.push({ kind, x, y, life: kind === "gift" ? 8 : 10, c: pick(["#e53935", "#1e88e5", "#8e24aa"]) });
+      pickups.push({ kind, x, y, life: kind === "star" ? 8 : 10 });
       return;
     }
   }
 }
 
-function openGift(g) {
-  burst(g.x, g.y - 15 * S, 22, ["#ffd54f", g.c, "#ffffff"], 240, "conf");
+function openStar(g) {
+  burst(g.x, g.y - 15 * S, 22, ["#ffd54f", "#fff59d", "#ffffff"], 240, "conf");
   if (Math.random() < 0.5) {
     tree.frozenT = POWER_T;
     if (tree.mode === "wind" || tree.mode === "dash") { tree.mode = "walk"; tree.modeT = rand(3, 4.5); }
@@ -788,19 +1054,9 @@ function openGift(g) {
   } else {
     frog.superT = POWER_T;
     snd.power();
-    showBanner("SUPER KUŇK! Větší kruh a ubírá 2 životy ★");
+    showBanner("SUPER SÍLA! Meč i kuňk ubírají 2 životy ★");
     addText("★ SUPER!", g.x, g.y - 50 * S, 30 * S, "#ffe082");
   }
-}
-
-function throwBaubles(offsets) {
-  const a = Math.atan2(frog.y - tree.y, frog.x - tree.x);
-  for (const o of offsets) {
-    const c = pick(["#e53935", "#1e88e5", "#fdd835", "#ab47bc", "#ec407a"]);
-    shots.push({ x: tree.x + Math.cos(a + o) * 40 * S * tree.size, y: tree.y + Math.sin(a + o) * 20 * S,
-                 vx: Math.cos(a + o) * 240 * S, vy: Math.sin(a + o) * 240 * S, c, life: 4, rot: 0 });
-  }
-  snd.throwIt();
 }
 
 /* ---------- kreslení – pomocníci ---------- */
@@ -843,7 +1099,7 @@ function shade(hex) {
 /* ---------- žabák ---------- */
 function drawFrog(f) {
   const b = Math.abs(Math.sin(f.hop)) * 14 * S;
-  if (f.hidden && state === "play") return;
+  if ((f.hidden || f.eaten) && state === "play") return;
   ctx.fillStyle = "rgba(30,50,90,0.22)";
   ell(f.x, f.y, 30 * S * (1 - b / (40 * S)), 8 * S * (1 - b / (40 * S)));
   if (state === "play" && f.inv > 0 && Math.floor(f.inv * 14) % 2 === 0) return;
@@ -914,7 +1170,30 @@ function drawFrog(f) {
     ctx.stroke();
   }
   circ(-1, -38, 1.3, "#2c6b28"); circ(7, -38, 1.3, "#2c6b28");
+  drawSword(f);
   ctx.restore();
+}
+
+/* meč v přední nožce: v klidu míří šikmo nahoru, při seknutí opíše oblouk dopředu dolů */
+function drawSword(f) {
+  const p = f.swing > 0 ? 1 - f.swing / SWING_T : -1;
+  const ang = p < 0 ? -1.0 + Math.sin(gt * 3) * 0.05 : -2.2 + p * 2.9;
+  if (p >= 0) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.75 * (1 - p)})`; ctx.lineWidth = 12; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(16, -12, 46, -2.2, ang); ctx.stroke();
+  }
+  ctx.save(); ctx.translate(16, -12); ctx.rotate(ang);
+  ctx.fillStyle = "#6b3e1e"; ctx.fillRect(-9, -2.5, 11, 5);
+  circ(-10, 0, 3.5, "#f6c945");
+  ctx.fillStyle = "#f6c945"; ctx.beginPath(); ctx.roundRect(1, -9, 5, 18, 2); ctx.fill();
+  if (f.superT > 0 && state === "play") { ctx.shadowColor = "#ffd54f"; ctx.shadowBlur = 16; }
+  const g = ctx.createLinearGradient(0, -4, 0, 4);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(0.5, "#cfd8e3"); g.addColorStop(1, "#8a97a8");
+  ctx.fillStyle = g; ctx.beginPath();
+  ctx.moveTo(6, -4); ctx.lineTo(44, -4); ctx.lineTo(53, 0); ctx.lineTo(44, 4); ctx.lineTo(6, 4); ctx.closePath(); ctx.fill();
+  ctx.shadowBlur = 0; ctx.strokeStyle = "#5c6b7d"; ctx.lineWidth = 1; ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = "#57b84c"; ell(16, -12, 6, 5);
 }
 
 function drawHat() {
@@ -1027,6 +1306,8 @@ function drawTree(t) {
     ctx.fill();
   }
 
+  drawCannon(t);
+
   // rampouchy, když je zmrzlý
   if (frozen) {
     ctx.filter = "none";
@@ -1055,16 +1336,54 @@ function drawTree(t) {
     text("?", t.x + Math.sin(gt * 3) * 6 * S, t.y - 215 * S * t.size - t.z, 34 * S, "#ffffff");
 }
 
-function drawShot(s) {
-  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(s.x, s.y, 10 * S, 4 * S);
-  ctx.save(); ctx.translate(s.x, s.y - 25 * S); ctx.rotate(Math.sin(s.rot) * 0.5);
-  ball(0, 0, 10 * S, s.c);
+/* kanón na bříšku stromku, míří na žabáka; před výstřelem žhne a jiskří doutnák */
+function drawCannon(t) {
+  const charging = t.chargeT > 0 && state === "play";
+  ctx.save(); ctx.translate(0, -16);
+  ctx.fillStyle = "#6b3e1e"; circ(-14, 8, 9); circ(14, 8, 9);
+  ctx.fillStyle = "#3e2210"; circ(-14, 8, 3); circ(14, 8, 3);
+  ctx.rotate(state === "play" ? t.aim : t.face > 0 ? 0 : Math.PI);
+  ctx.translate(-t.recoil * 9, 0);
+  if (charging) { ctx.shadowColor = "#ff3d00"; ctx.shadowBlur = 16 + 10 * Math.sin(gt * 40); }
+  const g = ctx.createLinearGradient(0, -10, 0, 10);
+  g.addColorStop(0, "#6d6d78"); g.addColorStop(0.4, "#2b2b33"); g.addColorStop(1, "#111116");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(-16, -10, 52, 20, 8); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#3a3a44"; ctx.beginPath(); ctx.roundRect(32, -13, 10, 26, 4); ctx.fill();
+  ctx.fillStyle = "#050507"; ell(42, 0, 3, 9);
+  ctx.fillStyle = "#f6c945"; ctx.fillRect(2, -10, 4, 20); ctx.fillRect(20, -10, 4, 20);
+  circ(-17, 0, 6, "#2b2b33");
+  if (charging) {
+    ctx.strokeStyle = "#c8a86a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-17, -5); ctx.quadraticCurveTo(-22, -14, -18, -18); ctx.stroke();
+    ctx.shadowColor = "#ffeb3b"; ctx.shadowBlur = 12;
+    circ(-18, -19, 3 + Math.random() * 3, pick(["#ffeb3b", "#ff9100", "#ffffff"]));
+    ctx.shadowBlur = 0;
+  }
   ctx.restore();
 }
 
-function drawGift(g) {
+function drawShot(s) {
+  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(s.x, s.y, 11 * S, 4 * S);
+  const x = s.x, y = s.y - 25 * S, r = 11 * S;
+  if (s.mine) { ctx.shadowColor = "#81d4fa"; ctx.shadowBlur = 18 * S; }
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+  g.addColorStop(0, s.mine ? "#e1f5fe" : "#9a9aa6"); g.addColorStop(0.35, s.mine ? "#4fc3f7" : "#2b2b33"); g.addColorStop(1, s.mine ? "#01579b" : "#09090d");
+  circ(x, y, r, g);
+  ctx.shadowBlur = 0;
+}
+
+function starPath(x, y, r1, r2) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? r2 : r1, a = -Math.PI / 2 + (i * Math.PI) / 5;
+    ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+  }
+  ctx.closePath();
+}
+
+function drawPickup(g) {
   if (g.life < 3 && Math.floor(g.life * 8) % 2 === 0) return;
-  const bob = Math.abs(Math.sin(gt * 4)) * 6 * S, s = 15 * S;
+  const bob = Math.abs(Math.sin(gt * 4)) * 6 * S;
   ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(g.x, g.y, 20 * S, 6 * S);
   const x = g.x, y = g.y - bob;
   if (g.kind === "heart") {
@@ -1073,14 +1392,73 @@ function drawGift(g) {
     ctx.shadowBlur = 0; ctx.lineWidth = 2.5 * S; ctx.strokeStyle = "#8a1430"; ctx.stroke();
     return;
   }
-  // otazník – nevíš, co v dárku je
-  text("?", x, y - s * 3.2, 18 * S, "#fff59d");
-  ctx.fillStyle = g.c; ctx.fillRect(x - s, y - s * 2, s * 2, s * 2);
-  ctx.fillStyle = shade(g.c); ctx.fillRect(x - s * 1.12, y - s * 2.15, s * 2.24, s * 0.55);
-  ctx.fillStyle = "#ffd54f";
-  ctx.fillRect(x - s * 0.18, y - s * 2.15, s * 0.36, s * 2.15);
-  ctx.fillRect(x - s, y - s * 1.2, s * 2, s * 0.3);
-  ell(x - s * 0.4, y - s * 2.35, s * 0.45, s * 0.25); ell(x + s * 0.4, y - s * 2.35, s * 0.45, s * 0.25);
+  // kouzelná hvězdička s otazníkem – nevíš, co v ní je
+  ctx.shadowColor = "#fff59d"; ctx.shadowBlur = 20 * S;
+  starPath(x, y - 26 * S, 22 * S, 10 * S); ctx.fillStyle = "#ffd54f"; ctx.fill();
+  ctx.shadowBlur = 0; ctx.lineWidth = 2 * S; ctx.strokeStyle = "#b8860b"; ctx.stroke();
+  text("?", x, y - 25 * S, 15 * S, "#7a4a00", null);
+}
+
+/* dárek-žrout: krabice s víkem jako pusa, zuby, oči; v břiše může mít žabáka */
+function drawMonster(m) {
+  const eat = m.mode === "eat" && state === "play", sleep = m.mode === "sleep";
+  const z = m.mode === "hop" ? Math.max(0, Math.sin(m.hop)) * 18 * S : 0;
+  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(m.x, m.y, 24 * S * (eat ? 1.3 : 1) * (1 - z / (60 * S)), 7 * S);
+  ctx.save(); ctx.translate(m.x, m.y - z);
+  let sx = 1, sy = 1;
+  if (eat) {
+    const w = Math.sin(m.wob) * 0.08; sx = 1.3 + w; sy = 1.12 - w;
+    if (keys.KeyA) ctx.translate(rand(-2.5, 2.5) * S, 0);
+  } else if (m.mode === "hop" && z < 2 * S) { sx = 1.08; sy = 0.92; }
+  ctx.scale(sx * S * 1.2, sy * S * 1.2);
+  const gap = m.open * 18;
+  // tělo + stuha
+  ctx.fillStyle = m.c; ctx.beginPath(); ctx.roundRect(-20, -32, 40, 32, 4); ctx.fill();
+  ctx.fillStyle = shade(m.c); ctx.fillRect(-20, -6, 40, 6);
+  ctx.fillStyle = "#ffd54f"; ctx.fillRect(-3, -32, 6, 32);
+  // oči
+  const ey = -19;
+  ctx.lineCap = "round";
+  if (sleep) {
+    ctx.strokeStyle = "#2a0a0a"; ctx.lineWidth = 2.5;
+    for (const ex of [-11, 11]) { ctx.beginPath(); ctx.arc(ex, ey - 2, 4.5, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke(); }
+  } else if (eat) {
+    ctx.strokeStyle = "#2a0a0a"; ctx.lineWidth = 2.8;
+    for (const ex of [-11, 11]) { ctx.beginPath(); ctx.arc(ex, ey + 2, 5, 1.15 * Math.PI, 1.85 * Math.PI); ctx.stroke(); }
+    ctx.fillStyle = "rgba(255,150,170,0.7)"; ell(-14, ey + 7, 4, 2.5); ell(14, ey + 7, 4, 2.5);
+  } else {
+    const lx = m.face * 1.8;
+    for (const ex of [-11, 11]) { circ(ex, ey, 5.5, "#fff"); circ(ex + lx, ey + 0.5, 3, "#1a1a1a"); circ(ex + lx + 1, ey - 1, 1, "#fff"); }
+    ctx.strokeStyle = "#2a0a0a"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-17, ey - 9); ctx.lineTo(-6, ey - 5); ctx.moveTo(6, ey - 5); ctx.lineTo(17, ey - 9); ctx.stroke();
+  }
+  // otevřená pusa mezi krabicí a víkem
+  if (gap > 1) {
+    const tl = Math.min(6, gap * 0.45);
+    ctx.fillStyle = "#4a0d16"; ctx.beginPath(); ctx.roundRect(-18, -32 - gap, 36, gap + 2, 3); ctx.fill();
+    ctx.fillStyle = "#ff6f91"; ell(0, -33, 9, Math.min(5, gap * 0.35));
+    ctx.fillStyle = "#fff"; ctx.beginPath();
+    for (let x = -18; x < 18; x += 9) {
+      ctx.moveTo(x, -32); ctx.lineTo(x + 4.5, -32 - tl); ctx.lineTo(x + 9, -32);
+      ctx.moveTo(x, -32 - gap); ctx.lineTo(x + 4.5, -32 - gap + tl); ctx.lineTo(x + 9, -32 - gap);
+    }
+    ctx.fill();
+  }
+  // víko s mašlí
+  ctx.save(); ctx.translate(0, -32 - gap); ctx.rotate(-m.open * 0.25 * m.face);
+  ctx.fillStyle = shade(m.c); ctx.beginPath(); ctx.roundRect(-23, -9, 46, 10, 3); ctx.fill();
+  ctx.fillStyle = "#ffd54f"; ctx.fillRect(-3, -9, 6, 10);
+  ell(-7, -12, 7, 4); ell(7, -12, 7, 4); circ(0, -11, 3, "#f6c945");
+  ctx.restore();
+  ctx.restore();
+  if (sleep && state === "play")
+    text("Zzz", m.x + 18 * S, m.y - 58 * S - Math.sin(gt * 2) * 5 * S, 15 * S, "#e1f5fe", "rgba(8,16,45,0.7)");
+  if (eat) {
+    const bw = 76 * S, bx = m.x - bw / 2, by = m.y - 74 * S;
+    text("DRŽ  A !", m.x, by - 18 * S, 22 * S * (1 + 0.08 * Math.sin(gt * 12)), "#fff59d");
+    ctx.fillStyle = "rgba(8,16,45,0.75)"; ctx.beginPath(); ctx.roundRect(bx - 2 * S, by - 2 * S, bw + 4 * S, 12 * S, 6 * S); ctx.fill();
+    ctx.fillStyle = "#69f0ae"; ctx.beginPath(); ctx.roundRect(bx, by, Math.max(0.1, bw * m.eatP), 8 * S, 4 * S); ctx.fill();
+  }
 }
 
 /* ---------- překážky ---------- */
@@ -1221,7 +1599,7 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // dosah kváknutí
-  if (state === "play" && !frog.hidden) {
+  if (state === "play" && !frog.hidden && !frog.eaten) {
     const R = croakR(), sup = frog.superT > 0;
     const near = Math.hypot(tree.x - frog.x, (tree.y - frog.y) * 1.2) < R + 25 * S;
     ctx.save();
@@ -1235,7 +1613,8 @@ function draw() {
   // objekty seřazené podle hloubky
   const objs = [];
   for (const o of obstacles) objs.push([o.y + (isHouse(o) ? o.r * 0.45 : 0), () => (isHouse(o) ? drawHouse(o) : drawObstacle(o))]);
-  for (const g of gifts) objs.push([g.y, () => drawGift(g)]);
+  for (const g of pickups) objs.push([g.y, () => drawPickup(g)]);
+  for (const m of monsters) objs.push([m.y, () => drawMonster(m)]);
   for (const s of shots) objs.push([s.y, () => drawShot(s)]);
   objs.push([frog.y, () => drawFrog(frog)]);
   objs.push([tree.y, () => drawTree(tree)]);
@@ -1346,25 +1725,31 @@ function drawHUD() {
   // čas
   text(`${time.toFixed(1)} s`, W - 24 * S, y, 22 * S, "#ffffff", "rgba(8,16,45,0.85)", "right");
   if (bests[level]) text(`rekord ${bests[level].toFixed(1)} s`, W - 24 * S, y + 26 * S, 14 * S, "#cfe0ff", "rgba(8,16,45,0.85)", "right");
-  // tlačítko kváknutí
-  const cx = 52 * S, cy = H - 52 * S, r = 30 * S;
-  const ready = 1 - clamp(frog.cd / frog.cdMax, 0, 1), sup = frog.superT > 0 && state === "play";
-  ctx.fillStyle = "rgba(8,16,45,0.6)"; circ(cx, cy, r + 4 * S);
-  ctx.fillStyle = sup ? (ready >= 1 ? "#ffca28" : "#8d6e1f") : ready >= 1 ? "#66bb6a" : "#3d6b45";
-  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * ready); ctx.closePath(); ctx.fill();
-  text("R", cx, cy + 1 * S, 28 * S, "#fff");
-  text(sup ? "SUPER KUŇK" : "KUŇK", cx + r + 12 * S, cy, 18 * S, sup ? "#ffe082" : "#d6ffd9", "rgba(8,16,45,0.85)", "left");
+  // tlačítka: meč a kuňk
+  const sup = frog.superT > 0 && state === "play", r = 26 * S, cx = 48 * S;
+  const btn = (cy, ready, key, label, col, colOff) => {
+    ctx.fillStyle = "rgba(8,16,45,0.6)"; circ(cx, cy, r + 4 * S);
+    ctx.fillStyle = sup ? (ready >= 1 ? "#ffca28" : "#8d6e1f") : ready >= 1 ? col : colOff;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * ready); ctx.closePath(); ctx.fill();
+    text(key, cx, cy + 1 * S, (key.length > 1 ? 13 : 24) * S, "#fff");
+    text(label, cx + r + 12 * S, cy, 17 * S, sup ? "#ffe082" : "#d6ffd9", "rgba(8,16,45,0.85)", "left");
+  };
+  const cy = H - 48 * S, cy2 = cy - 66 * S;
+  btn(cy, 1 - clamp(frog.swCd / 0.32, 0, 1), "⎵", "MEZERNÍK – MEČ", "#90a4ae", "#455a64");
+  btn(cy2, 1 - clamp(frog.cd / frog.cdMax, 0, 1), "R", sup ? "SUPER KUŇK" : "KUŇK", "#66bb6a", "#3d6b45");
+  if (frog.eaten && state === "play")
+    text("Drž klávesu A – dárek tě vyplivne!", W / 2, H - 70 * S, 28 * S * (1 + 0.05 * Math.sin(gt * 10)), "#fff59d", "rgba(120,10,20,0.9)");
   // aktivní speciality
   const pw = [];
-  if (sup) pw.push(["★ Super kuňk", frog.superT, "#ffca28"]);
+  if (sup) pw.push(["★ Super síla", frog.superT, "#ffca28"]);
   if (tree.frozenT > 0 && state === "play") pw.push(["❄ Stromek zmrzlý", tree.frozenT, "#81d4fa"]);
   pw.forEach(([label, tl, c], i) => {
-    const yy = cy - r - 30 * S - i * 34 * S, bw2 = 150 * S;
+    const yy = cy2 - r - 30 * S - i * 34 * S, bw2 = 150 * S;
     text(label, 22 * S, yy - 10 * S, 15 * S, c, "rgba(8,16,45,0.85)", "left");
     ctx.fillStyle = "rgba(8,16,45,0.6)"; ctx.beginPath(); ctx.roundRect(22 * S, yy + 2 * S, bw2, 8 * S, 4 * S); ctx.fill();
     ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(22 * S, yy + 2 * S, bw2 * clamp(tl / POWER_T, 0, 1), 8 * S, 4 * S); ctx.fill();
   });
-  text(`M – hudba ${musicOn ? "zap" : "vyp"}  ·  P – pauza`, W - 20 * S, H - 22 * S, 13 * S, "rgba(230,240,255,0.85)", "rgba(8,16,45,0.7)", "right");
+  text(`M – hudba ${musicOn ? "zap" : "vyp"}  ·  P – pauza  ·  Esc – menu`, W - 20 * S, H - 22 * S, 13 * S, "rgba(230,240,255,0.85)", "rgba(8,16,45,0.7)", "right");
 }
 
 function panel(w, h, cy = H / 2) {
@@ -1379,22 +1764,36 @@ function panel(w, h, cy = H / 2) {
 }
 
 function drawMenu() {
-  const w = Math.min(600 * S, W - 30), h = 462 * S, cy = H * 0.5;
+  const w = Math.min(640 * S, W - 30), h = 540 * S, cy = H * 0.5;
   const { y } = panel(w, h, cy);
-  text("ŽABÁK vs. STROMEK", W / 2, y + 58 * S, 46 * S, "#ffe082", "rgba(140,15,25,0.95)");
-  text("vánoční kvákaná", W / 2, y + 102 * S, 22 * S, "#d6ffd9", null);
+  text("ŽABÁK vs. STROMEK", W / 2, y + 56 * S, 46 * S, "#ffe082", "rgba(140,15,25,0.95)");
+  text("meč proti kanónu · 15 levelů", W / 2, y + 98 * S, 22 * S, "#d6ffd9", null);
   const lines = [
     "Šipky nebo W A S D – skákej sem a tam",
+    "MEZERNÍK – sekni mečem (koule z kanónu odrazíš zpátky!)",
     "R – KUŇKNI! Stromek v kruhu přijde o život",
-    "Level 1: malý stromek  ·  Level 2: VELKÝ stromek",
-    "Schovej se za překážky – ozdoby se o ně rozbijí",
-    "Dárek = SUPER KUŇK, nebo stromek ZAMRZNE",
-    "Srdíčko ti vrátí život",
-    "Domeček: vlez do dveří a schovej se (max 4 s)",
+    "Pozor na zlý DÁREK – sežere tě! Pak drž A, ať tě vyplivne",
+    "Hvězdička = SUPER SÍLA, nebo stromek ZAMRZNE",
+    "Srdíčko vrátí život · domeček = schovka (max 4 s)",
   ];
-  lines.forEach((l, i) => text(l, W / 2, y + 152 * S + i * 32 * S, 19 * S, "#ffffff", null));
-  if (Math.floor(gt * 2) % 2 === 0) text("Stiskni MEZERNÍK", W / 2, y + h - 48 * S, 28 * S, "#ffffff", "rgba(20,90,40,0.9)");
-  text("M – hudba  ·  P – pauza  ·  1 / 2 – vybrat level", W / 2, y + h - 16 * S, 13 * S, "rgba(220,230,255,0.7)", null);
+  lines.forEach((l, i) => text(l, W / 2, y + 142 * S + i * 31 * S, 18 * S, "#ffffff", null));
+  // výběr levelu
+  const ly = y + 352 * S, L = LEVELS[sel], open = sel < odemceno();
+  text("◀", W / 2 - w * 0.42, ly, 30 * S, "#ffe082");
+  text("▶", W / 2 + w * 0.42, ly, 30 * S, "#ffe082");
+  text(`Level ${sel + 1}: ${L.name}`, W / 2, ly - 6 * S, 28 * S, open ? "#ffffff" : "#9aa7c7", "rgba(8,16,45,0.85)");
+  const info = open
+    ? `${SCENE_NAME[L.scene]}${L.boss ? " · BOSS" : ""}${bests[sel] ? ` · rekord ${bests[sel].toFixed(1)} s` : ""}`
+    : `🔒 Nejdřív vyhraj level ${sel}`;
+  text(info, W / 2, ly + 26 * S, 16 * S * (lockFlash > 0 ? 1.15 : 1), open ? "#d6ffd9" : lockFlash > 0 ? "#ff8a8a" : "#ffcdd2", null);
+  // tečky: kolik levelů je hotových
+  for (let i = 0; i < LEVELS.length; i++) {
+    const dx = W / 2 + (i - 7) * 22 * S, dy = ly + 54 * S;
+    ctx.fillStyle = i === sel ? "#ffe082" : i < nejdal ? "#66bb6a" : i < odemceno() ? "#ffffff" : "rgba(255,255,255,0.22)";
+    circ(dx, dy, (i === sel ? 7 : LEVELS[i].boss ? 6 : 4.5) * S);
+  }
+  if (Math.floor(gt * 2) % 2 === 0) text(open ? "Stiskni MEZERNÍK" : "← → vyber jiný level", W / 2, y + h - 48 * S, 28 * S, "#ffffff", "rgba(20,90,40,0.9)");
+  text("← → vybrat level  ·  M – hudba  ·  P – pauza", W / 2, y + h - 16 * S, 13 * S, "rgba(220,230,255,0.7)", null);
 }
 
 function drawEnd(won) {
@@ -1403,7 +1802,7 @@ function drawEnd(won) {
   const b = bests[level], last = level === LEVELS.length - 1;
   if (won) {
     text(last ? "HURÁ, VYHRÁL JSI!" : `LEVEL ${level + 1} HOTOVÝ!`, W / 2, y + 60 * S, 44 * S, "#ffe082", "rgba(140,15,25,0.95)");
-    text(last ? "Velký stromek je poražen. Veselé Vánoce!" : "Malý stromek je poražen. Teď přijde VELKÝ stromek!", W / 2, y + 112 * S, 21 * S, "#d6ffd9", null);
+    text(last ? "Král Stromek je poražen. Veselé Vánoce!" : `${LEVELS[level].name} je poražen. Další: ${LEVELS[level + 1].name}!`, W / 2, y + 112 * S, 21 * S, "#d6ffd9", null);
     text(`Čas: ${time.toFixed(1)} s${b === Math.round(time * 10) / 10 ? "  – nový rekord!" : `  (rekord ${b.toFixed(1)} s)`}`, W / 2, y + 150 * S, 20 * S, "#ffffff", null);
   } else {
     text("AU! Stromek tě dostal…", W / 2, y + 60 * S, 40 * S, "#ffb3b3", "rgba(60,10,20,0.95)");
@@ -1413,8 +1812,9 @@ function drawEnd(won) {
     const radek = sinSlavy[level].map((z, i) => `${i + 1}. ${z.jmeno} ${z.hodnota.toFixed(1)} s`).join("   ");
     text(`Síň slávy: ${radek}`, W / 2, y + 186 * S, 16 * S, "#ffe082", null);
   }
-  const prompt = !won ? "MEZERNÍK – zkusit znovu" : last ? "MEZERNÍK – hrát od začátku" : "MEZERNÍK – Level 2";
+  const prompt = !won ? "MEZERNÍK – zkusit znovu" : last ? "MEZERNÍK – zpátky do menu" : `MEZERNÍK – Level ${level + 2}`;
   if (Math.floor(gt * 2) % 2 === 0) text(prompt, W / 2, y + h - 46 * S, 26 * S, "#ffffff", "rgba(20,90,40,0.9)");
+  text("Esc – menu", W / 2, y + h - 16 * S, 13 * S, "rgba(220,230,255,0.7)", null);
 }
 
 /* ---------- ovládání ---------- */
@@ -1426,11 +1826,22 @@ addEventListener("keydown", (e) => {
   audio();
   if (e.code === "KeyM") toggleMusic();
   else if (e.code === "KeyP" && state === "play") paused = !paused;
-  else if (["Space", "Enter", "Digit1", "Digit2", "Numpad1", "Numpad2"].includes(e.code)) {
-    if (state === "menu" || ((state === "win" || state === "lose") && endT > 1)) {
-      const lv = e.code.endsWith("1") ? 0 : e.code.endsWith("2") ? 1
-        : state === "menu" ? 0 : state === "lose" ? level : (level + 1) % LEVELS.length;
-      startGame(lv);
+  else if (e.code === "Escape" && state !== "menu") {
+    state = "menu"; paused = false; sel = level; menuPose();
+    if (musicOn && !musicBus) startMusic();
+  } else if (state === "menu" && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    sel = (sel + (e.code === "ArrowRight" ? 1 : -1) + LEVELS.length) % LEVELS.length;
+    menuPose(); snd.pop();
+  } else if (e.code === "Space" || e.code === "Enter" || e.code === "KeyF") {
+    if (state === "play") { if (!paused) swing(); }
+    else if (state === "menu") {
+      if (e.code === "KeyF") return;
+      if (sel < odemceno()) { startGame(sel); if (musicOn && !musicBus) startMusic(); }
+      else { lockFlash = 0.6; snd.hurt(); }
+    } else if (endT > 1 && e.code !== "KeyF") {
+      const lv = state === "lose" ? level : level + 1;
+      if (lv >= LEVELS.length) { sel = 0; state = "menu"; menuPose(); }
+      else startGame(lv);
       if (musicOn && !musicBus) startMusic();
     }
   } else if ((e.code === "KeyR" || e.key.toLowerCase() === "r") && !paused) croak();
@@ -1441,8 +1852,8 @@ addEventListener("resize", resize);
 
 /* ---------- start ---------- */
 resize();
-resetActors();
-frog.y = BOT - 30 * S; tree.y = BOT - 10 * S; frog.x = W * 0.14; tree.x = W * 0.86;
+menuPose();
+nactiRekordy().then(() => { if (state === "menu") { sel = Math.min(nejdal, LEVELS.length - 1); menuPose(); } });
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;

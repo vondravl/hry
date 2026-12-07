@@ -34,14 +34,15 @@ const SEZNAM_HER = [
   {
     slozka: 'zabak-vs-stromek',
     nazev: 'Žabák vs. Stromek',
-    popis: 'Vánoční kvákaná: skákej po sněhu a kuňkáním poraz zlobivý stromek.',
+    popis: 'Žabák s mečem proti stromku s kanónem: 15 levelů a zlý dárek, který tě sežere.',
     ikona: '🐸',
     barva: '#1f6f43',
     autori: [], // doplnit přezdívky autorů
     rok: 2026,
     rekordy: [
+      { klic: 'zabak-vs-stromek/nejdal', nazev: 'Nejdál – vyhraný level' },
       { klic: 'zabak-vs-stromek/level-1', nazev: 'Level 1 – nejrychlejší', jednotka: ' s', desetin: 1 },
-      { klic: 'zabak-vs-stromek/level-2', nazev: 'Level 2 – nejrychlejší', jednotka: ' s', desetin: 1 },
+      { klic: 'zabak-vs-stromek/level-15', nazev: 'Král Stromek – nejrychlejší', jednotka: ' s', desetin: 1 },
     ],
   },
   {
