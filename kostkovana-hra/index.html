@@ -75,6 +75,7 @@ h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
 @media(prefers-reduced-motion:reduce){.fig canvas{transition:none}}
 .hrac-odznak{margin-inline-start:auto}
 .score small{font-size:20px;color:var(--soft)}
+.filerow{margin-top:10px}
 .who{display:flex;gap:6px;margin:0 0 10px}
 .who .btn{flex:1;font-size:16px}
 .lives{font-size:28px;line-height:1;color:var(--red);letter-spacing:2px;white-space:nowrap}
@@ -115,6 +116,11 @@ h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
           <button class="btn" type="submit">Uložit</button>
         </form>
         <div class="chars" id="chars"></div>
+        <div class="row filerow">
+          <button class="btn" id="toFile" type="button">💾 Uložit do souboru</button>
+          <button class="btn" id="fromFile" type="button">📂 Načíst ze souboru</button>
+          <input type="file" id="fileIn" accept=".json,application/json" hidden>
+        </div>
         <p class="note" id="note" aria-live="polite"></p>
       </div>
       <p class="hint">Levé tlačítko kreslí, pravé maže. Nahoře přepínáš, jestli kreslíš sebe, nebo honiče. Postavička by měla koukat doprava, při chůzi doleva se sama otočí.</p>
@@ -175,7 +181,8 @@ let score = 0;
 /* rekord = nejvíc hvězdiček v jednom světě, pro každého hráče zvlášť */
 const HRA = 'kostkovana-hra/hvezdicky';
 let rekord = 0;
-const nactiRekord = async () => { rekord = (await Rekordy.osobni(HRA))?.hodnota ?? 0; $('rk').textContent = rekord; };
+/* window.Rekordy is missing when ../spolecne/ didn't load (e.g. a file preview): play on without records */
+const nactiRekord = async () => { rekord = (await window.Rekordy?.osobni(HRA))?.hodnota ?? 0; $('rk').textContent = rekord; };
 nactiRekord();
 addEventListener('hrac-zmena', nactiRekord);
 const me = {x: 120, y: 120, vx: 0, vy: 0, face: 1, walk: 0};
@@ -416,7 +423,7 @@ const press = k => {
 };
 addEventListener('keydown', e => {
   const k = KEYMAP[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (!k) return;
-  if (e.target.matches?.('input[type=text],textarea')) return;
+  if (e.target.matches?.('input:not([type=range]),textarea')) return;
   e.preventDefault(); press(k);
 });
 addEventListener('keyup', e => { const k = KEYMAP[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k) held.delete(k); });
@@ -437,10 +444,9 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 Object.assign(me, {buf: 0, drop: 0, coy: 0, inv: 0, ground: false, squash: 0, safeX: 0, safeY: 0, on: null});
 let prev = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame); // first, so one error can never freeze the game
   const dt = Math.min(.033, (now - prev) / 1000); prev = now;
-  if (W) step(dt);
-  draw(dt, now / 1000);
-  requestAnimationFrame(frame);
+  try { if (W) step(dt); draw(dt, now / 1000); } catch (e) { console.error(e); }
 }
 
 /* walking, jumping and landing, shared by you and the chaser */
@@ -541,7 +547,7 @@ function step(dt) {
     const s = stars[i];
     if (Math.abs(s.x - me.x) < hw + 10 && Math.abs(s.y - cy) < hh / 2 + 10 && Math.hypot(s.x - me.x, s.y - cy) < r) {
       stars.splice(i, 1); score++; $('sc').textContent = score;
-      if (score > rekord) { rekord = score; $('rk').textContent = rekord; Rekordy.uloz(HRA, score); }
+      if (score > rekord) { rekord = score; $('rk').textContent = rekord; window.Rekordy?.uloz(HRA, score); }
       pops.push({x: s.x, y: s.y, t: 0, txt: '+1', c: '#c98a00', ring: true}); addStar();
     }
   }
@@ -749,6 +755,39 @@ $('saveForm').addEventListener('submit', e => {
   note(same ? `„${name}“ je přepsaná novou kresbou.` : `„${name}“ je uložená.`);
 });
 
+/* a file the kids keep: survives other browsers, other computers and new versions */
+const pocet = (n, slovo) => n === 1 ? `${slovo}a 1 postava` : n < 5 ? `${slovo}y ${n} postavy` : `${slovo}o ${n} postav`;
+$('toFile').onclick = () => {
+  const list = chars.map(c => ({name: c.name, g: c.g}));
+  for (const [who, name] of [['me', 'Já (kresba)'], ['hon', 'Honič (kresba)']]) {
+    const g = g2s(grids[who]);
+    if (!blank(g) && !SAMPLES_S.has(g) && !list.some(c => c.g === g)) list.push({name, g});
+  }
+  if (!list.length) { note('Zatím není co uložit, nejdřív nakresli a ulož postavu.'); return; }
+  const data = {hra: 'kostkovana-hra', verze: 1, postavy: list};
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], {type: 'application/json'}));
+  a.download = `postavy-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  note(`${pocet(list.length, 'Uložen')} do souboru ${a.download} (najdeš ho ve Stažených).`);
+};
+$('fromFile').onclick = () => $('fileIn').click();
+$('fileIn').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  let list;
+  try { list = JSON.parse(await f.text()).postavy; } catch (err) { list = null; }
+  if (!Array.isArray(list)) { note('Tenhle soubor nejsou uložené postavy.'); return; }
+  let added = 0;
+  for (const c of list) {
+    if (!c || !s2g(c.g) || chars.some(x => x.g === c.g)) continue;
+    await put({id: newId(), name: String(c.name || 'Postava').slice(0, 40), g: c.g, at: Date.now()});
+    added++;
+  }
+  note(added ? `${pocet(added, 'Načten')}. Klikni na obrázek a hraj s ní.` : 'Všechny postavy ze souboru už tu jsou.');
+});
+
 async function initStore() {
   const localNote = 'Postavy se ukládají jen v tomto prohlížeči.';
   let db = null, uid = null;
@@ -799,6 +838,8 @@ function start(data) {
     if (hv) grids.hon = hv.map(c => COLORS[c] ? c : '');
   } catch (e) {}
   chars = localChars(); renderChars();
+  // ask the browser not to throw the saved characters away when space runs low
+  try { navigator.storage?.persist?.().catch(() => {}); } catch (e) {}
   if (data.score) { score = data.score; $('sc').textContent = score; }
   if (data.speed) $('spd').value = data.speed;
   if (data.size) $('siz').value = data.size;
