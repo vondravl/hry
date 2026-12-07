@@ -75,6 +75,10 @@ h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
 @media(prefers-reduced-motion:reduce){.fig canvas{transition:none}}
 .hrac-odznak{margin-inline-start:auto}
 .score small{font-size:20px;color:var(--soft)}
+.who{display:flex;gap:6px;margin:0 0 10px}
+.who .btn{flex:1;font-size:16px}
+.lives{font-size:28px;line-height:1;color:var(--red);letter-spacing:2px;white-space:nowrap}
+.lives .off{opacity:.2}
 </style>
 <script src="../spolecne/hrac.js"></script>
 <script src="../spolecne/rekordy.js"></script>
@@ -82,12 +86,16 @@ h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
 <body>
 <header>
   <h1>Kostkovaná hra</h1>
-  <p>Nakresli postavičku do čtverečků a skákej s ní po sešitě přes bedny a kaňky.</p>
+  <p>Nakresli sebe i honiče, skákej po ostrůvcích nad lávou, sbírej hvězdičky a nenech se chytit.</p>
   <span data-hrac-odznak></span>
 </header>
 <main>
   <section class="page" aria-label="Kreslení">
     <h2>1. Nakresli</h2>
+    <div class="who" role="group" aria-label="Koho kreslíš">
+      <button class="btn" id="wMe" aria-pressed="true">🙂 Já</button>
+      <button class="btn" id="wHon" aria-pressed="false">😈 Honič</button>
+    </div>
     <div class="edwrap">
       <div class="ed" id="ed"><canvas id="edc" aria-label="Kostkované plátno 16 × 16"></canvas></div>
       <div class="pal" id="pal" role="group" aria-label="Barvy"></div>
@@ -109,12 +117,13 @@ h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
         <div class="chars" id="chars"></div>
         <p class="note" id="note" aria-live="polite"></p>
       </div>
-      <p class="hint">Levé tlačítko kreslí, pravé maže. Postavička by měla koukat doprava, při chůzi doleva se sama otočí.</p>
+      <p class="hint">Levé tlačítko kreslí, pravé maže. Nahoře přepínáš, jestli kreslíš sebe, nebo honiče. Postavička by měla koukat doprava, při chůzi doleva se sama otočí.</p>
     </div>
   </section>
   <section class="page play" aria-label="Hraní">
     <div class="top">
       <h2 style="margin:0">2. Hraj</h2>
+      <div class="lives" id="lv" role="img"></div>
       <div class="score">Hvězdičky: <b id="sc">0</b> <small>· rekord <b id="rk">0</b></small></div>
     </div>
     <div class="fig" id="fig" tabindex="0" aria-label="Hrací plocha, ovládání šipkami"><canvas id="pc"></canvas></div>
@@ -125,8 +134,9 @@ h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
       <button class="j" data-k="jump">Skok</button>
     </div>
     <div class="ctl">
-      <span><kbd>←</kbd> <kbd>→</kbd> chůze, <kbd>↑</kbd> nebo <kbd>mezerník</kbd> skok, <kbd>↓</kbd> seskok z plošiny. Kaňkám se vyhni!</span>
+      <span><kbd>←</kbd> <kbd>→</kbd> chůze, <kbd>↑</kbd> nebo <kbd>mezerník</kbd> skok, <kbd>↓</kbd> seskok z plošiny. Nespadni do lávy a utíkej před honičem!</span>
       <label for="spd">Rychlost <input type="range" id="spd" min="1" max="10" value="5"></label>
+      <label for="hon" title="0 = honič spí">Honič <input type="range" id="hon" min="0" max="10" value="4"></label>
       <label for="siz">Velikost <input type="range" id="siz" min="2" max="5" value="4"></label>
       <button class="btn" id="reset">Nový svět</button>
     </div>
@@ -142,16 +152,25 @@ const FROG = [
   '..kggggggwwwgk..','..kgggggwwkkgk..','.kggggggwwkkggk.','.kgggggggwwgggk.',
   '.kggggggggggssk.','.kgggggggkkkggk.','.kggggggggggggk.','..kggggggggggk..',
   '...kkggggggkk...','....kkkkkkkk....','...ooo....ooo...','................'];
+const GHOST = [
+  '................','.....kkkkkk.....','...kkppppppkk...','..kppppppppppk..',
+  '..kppppppppppk..','.kpppppwkppwkpk.','.kpppppwkppwkpk.','.kppppppppppppk.',
+  '.kpppppppkkkppk.','.kpppppppkrkppk.','.kppppppppppppk.','.kppppppppppppk.',
+  '.kppppppppppppk.','.kppkpppkpppkpk.','.kpk.kpk.kpk.kk.','.kk...k...k.....'];
+const SAMPLE = {me: {rows: FROG, name: 'Žabák'}, hon: {rows: GHOST, name: 'Strašidlo'}};
 const fromRows = rows => rows.flatMap(r => r.padEnd(N, '.').slice(0, N).split('').map(ch => COLORS[ch] ? ch : ''));
 
 const $ = id => document.getElementById(id);
 const edc = $('edc'), ex = edc.getContext('2d');
 const pc = $('pc'), px = pc.getContext('2d');
 const fig = $('fig');
-const sprite = document.createElement('canvas'); sprite.width = sprite.height = N;
-const sx = sprite.getContext('2d');
+const mkSprite = () => { const cv = document.createElement('canvas'); cv.width = cv.height = N; return {cv, cx: cv.getContext('2d'), bounds: null}; };
+const sp = {me: mkSprite(), hon: mkSprite()};
 
-let grid = fromRows(FROG), color = 'r', tool = 'pen', undo = [];
+/* two drawings: 'me' is the player, 'hon' the chaser; `grid` is the one being edited */
+const grids = {me: fromRows(FROG), hon: fromRows(GHOST)};
+const undos = {me: [], hon: []};
+let target = 'me', grid = grids.me, color = 'r', tool = 'pen';
 let score = 0;
 /* rekord = nejvíc hvězdiček v jednom světě, pro každého hráče zvlášť */
 const HRA = 'kostkovana-hra/hvezdicky';
@@ -163,7 +182,10 @@ const me = {x: 120, y: 120, vx: 0, vy: 0, face: 1, walk: 0};
 let stars = [], pops = [];
 const held = new Set();
 
-const save = () => { try { localStorage.setItem('kh-grid', JSON.stringify(grid)); } catch (e) {} scheduleCur(); renderChars(); };
+const save = () => {
+  try { localStorage.setItem('kh-grid', JSON.stringify(grids.me)); localStorage.setItem('kh-honic', JSON.stringify(grids.hon)); } catch (e) {}
+  scheduleCur(); renderChars();
+};
 const probe = document.createElement('i'); probe.style.display = 'none'; document.body.append(probe);
 let tone = {};
 const readTones = () => { for (const n of ['--paper', '--line', '--line2', '--ink']) { probe.style.color = `var(${n})`; tone[n] = getComputedStyle(probe).color; } };
@@ -184,11 +206,20 @@ pal.addEventListener('click', e => {
 const setTool = t => { tool = t; $('tPen').setAttribute('aria-pressed', t === 'pen'); $('tFill').setAttribute('aria-pressed', t === 'fill'); };
 $('tPen').onclick = () => setTool('pen');
 $('tFill').onclick = () => setTool('fill');
-const push = () => { touched = true; undo.push(grid.slice()); if (undo.length > 60) undo.shift(); };
-const changed = () => { buildSprite(); drawEd(); save(); };
-$('undo').onclick = () => { if (undo.length) { grid = undo.pop(); changed(); } };
+const push = () => { touched = true; const u = undos[target]; u.push(grid.slice()); if (u.length > 60) u.shift(); };
+const changed = () => { grids[target] = grid; buildSprite(); drawEd(); save(); };
+$('undo').onclick = () => { const u = undos[target]; if (u.length) { grid = u.pop(); changed(); } };
 $('clear').onclick = () => { protect(); push(); grid = grid.map(() => ''); changed(); };
-$('sample').onclick = () => { protect(); push(); grid = fromRows(FROG); changed(); };
+$('sample').onclick = () => { protect(); push(); grid = fromRows(SAMPLE[target].rows); changed(); };
+const setWho = w => {
+  if (w === target) return;
+  grids[target] = grid; target = w; grid = grids[w];
+  $('wMe').setAttribute('aria-pressed', w === 'me'); $('wHon').setAttribute('aria-pressed', w === 'hon');
+  $('sample').textContent = SAMPLE[w].name;
+  $('nm').value = ''; drawEd(); renderChars();
+};
+$('wMe').onclick = () => setWho('me');
+$('wHon').onclick = () => setWho('hon');
 $('mirror').onclick = () => { push(); const g = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) g.push(grid[y * N + N - 1 - x]); grid = g; changed(); };
 
 const fill = (i, to) => {
@@ -242,35 +273,55 @@ const stop = () => { if (painting !== null) { painting = null; save(); } };
 edc.addEventListener('pointerup', stop); edc.addEventListener('pointercancel', stop);
 
 /* ---------- sprite ---------- */
-let bounds = null;
-function buildSprite() {
-  sx.clearRect(0, 0, N, N);
+function buildSprite(who = target) {
+  const s = sp[who], g = grids[who];
+  s.cx.clearRect(0, 0, N, N);
   let x0 = N, y0 = N, x1 = -1, y1 = -1;
-  for (let i = 0; i < N * N; i++) if (grid[i]) {
+  for (let i = 0; i < N * N; i++) if (g[i]) {
     const x = i % N, y = (i / N) | 0;
-    sx.fillStyle = COLORS[grid[i]]; sx.fillRect(x, y, 1, 1);
+    s.cx.fillStyle = COLORS[g[i]]; s.cx.fillRect(x, y, 1, 1);
     x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
   }
-  bounds = x1 < 0 ? null : {x0, y0, x1, y1};
+  s.bounds = x1 < 0 ? null : {x0, y0, x1, y1};
 }
 
 /* ---------- play ---------- */
 const T = 24;
 let W = 0, H = 0, seed = 1 + Math.floor(Math.random() * 1e6);
-let solids = [], plats = [], blots = [], groundTop = 0;
+let solids = [], plats = [], pools = [], groundTop = 0, lavaY = 0;
 const scale = () => +$('siz').value;
 const speed = () => 120 + +$('spd').value * 30;
+const honLevel = () => +$('hon').value;
+const honSpeed = () => 90 + honLevel() * 22;
 const GRAV = 2300, JUMP = Math.sqrt(2 * GRAV * T * 5.9);
+const LIVES = 3;
+let lives = LIVES, over = false, overT = 0;
 const rng = s => () => (s = s * 16807 % 2147483647) / 2147483647;
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 const hit = (x, y, hw, hh, s) => x + hw > s.x && x - hw < s.x + s.w && y > s.y && y - hh < s.y + s.h;
 
+/* the floor is lava: rocky islands with lava pools between them, ruled platforms above */
 function build() {
   const rnd = rng(seed);
-  const cols = Math.floor(W / T), rows = Math.floor(H / T);
-  groundTop = (rows - 1) * T;
-  solids = [{x: -50, y: groundTop, w: W + 100, h: H - groundTop + 50, k: 'g'}];
-  plats = []; blots = [];
+  const cols = Math.ceil(W / T), rows = Math.floor(H / T);
+  groundTop = (rows - 1) * T; lavaY = groundTop + T * .5;
+  solids = []; plats = []; pools = [];
+  let c = 0;
+  for (let first = true; ; first = false) {
+    let iw = first ? 6 : 3 + Math.floor(rnd() * 4);
+    if (cols - c - iw < 7) iw = cols - c;
+    const x0 = c ? c * T : -50, x1 = c + iw >= cols ? W + 50 : (c + iw) * T;
+    solids.push({x: x0, y: groundTop, w: x1 - x0, h: H - groundTop + 50, k: 'g'});
+    if (!first && iw >= 4 && rnd() < .65) {
+      const w = iw >= 6 && rnd() < .35 ? 2 : 1, h = rnd() < .45 ? 2 : 1;
+      const cc = c + 1 + Math.floor(rnd() * (iw - 1 - w));
+      solids.push({x: cc * T, y: groundTop - h * T, w: w * T, h: h * T, k: 'c'});
+    }
+    c += iw;
+    if (c >= cols) break;
+    const g = 3 + Math.floor(rnd() * 2); // wider than a big character, so it can't just walk over
+    pools.push({x: c * T, w: g * T}); c += g;
+  }
   for (let y = groundTop - 5 * T; y > 3 * T; y -= 5 * T) {
     let c = 1 + Math.floor(rnd() * 4);
     while (c < cols - 3) {
@@ -279,29 +330,25 @@ function build() {
       c += len + 3 + Math.floor(rnd() * 5);
     }
   }
-  let c = 6;
-  while (c < cols - 3) {
-    if (rnd() < .55) {
-      const w = rnd() < .35 ? 2 : 1, h = rnd() < .45 ? 2 : 1;
-      solids.push({x: c * T, y: groundTop - h * T, w: w * T, h: h * T, k: 'c'});
-      c += w;
-    } else {
-      blots.push({x: c * T + 4, y: groundTop - 6, w: 2 * T - 8, h: 6});
-      c += 2;
-    }
-    c += 4 + Math.floor(rnd() * 5);
-  }
 }
 
 const crates = () => solids.filter(s => s.k === 'c');
+const islands = () => solids.filter(s => s.k === 'g');
+/* top of the first thing below (x, y) you could stand on; null = only lava down there */
+function supportAt(x, y) {
+  let best = null;
+  for (const s of [...solids, ...plats]) if (x > s.x && x < s.x + s.w && s.y >= y - 1 && (best === null || s.y < best)) best = s.y;
+  return best;
+}
+
 const starCount = () => clamp(Math.round(W * H / 60000), 3, 7);
 function addStar() {
   if (!W) return;
   const surf = plats.map(p => ({x0: p.x + 8, x1: p.x + p.w - 8, y: p.y}));
-  surf.push({x0: T, x1: W - T, y: groundTop});
-  crates().forEach(o => surf.push({x0: o.x + 6, x1: o.x + o.w - 6, y: o.y}));
+  for (const o of solids) surf.push({x0: Math.max(o.x, 0) + 8, x1: Math.min(o.x + o.w, W) - 8, y: o.y});
   for (let t = 0; t < 40; t++) {
     const f = surf[Math.floor(Math.random() * surf.length)];
+    if (f.x1 - f.x0 < 4) continue;
     const st = {x: f.x0 + Math.random() * (f.x1 - f.x0), y: f.y - T * 1.4, t: Math.random() * 6};
     if (Math.hypot(st.x - me.x, st.y - me.y) < 140) continue;
     if (stars.some(o => Math.hypot(o.x - st.x, o.y - st.y) < 60)) continue;
@@ -310,7 +357,31 @@ function addStar() {
   }
 }
 const fillStars = () => { stars = []; for (let i = 0; i < starCount(); i++) addStar(); };
-const spawn = () => { me.x = T * 2.5; me.y = groundTop; me.vx = me.vy = 0; me.inv = 0; };
+const showLives = () => {
+  $('lv').innerHTML = Array.from({length: LIVES}, (_, i) => `<span${i < lives ? '' : ' class="off"'}>♥</span>`).join('');
+  $('lv').setAttribute('aria-label', `Životy: ${lives}`);
+};
+const spawn = () => { me.x = T * 2.5; me.y = groundTop; me.vx = me.vy = 0; me.inv = 0; me.safeX = me.x; me.safeY = me.y; };
+
+/* the chaser: walks and jumps like you, hops over lava (but not always) */
+const hon = {x: 0, y: 0, vx: 0, vy: 0, face: -1, walk: 0, buf: 0, drop: 0, coy: 0, ground: false, squash: 0,
+  stun: 0, daze: false, gone: 0, off: false, edge: null, stuckT: 0, stuckX: 0, on: null};
+function appearHon() {
+  let x = W - T * 2, bd = -1;
+  for (const s of islands()) {
+    const cx = clamp(s.x + s.w / 2, T * 1.5, W - T * 1.5), d = Math.abs(cx - me.x);
+    if (d > bd) { bd = d; x = cx; }
+  }
+  Object.assign(hon, {x, y: groundTop, vx: 0, vy: 0, gone: 0, stun: .8, daze: false, edge: null, stuckT: 0, stuckX: x, ground: true, face: me.x < x ? -1 : 1});
+  pops.push({x, y: groundTop - box(sp.hon).hh, t: 0, txt: 'Grrr!', c: '#8e5bd6'});
+}
+const placeHon = delay => { hon.gone = delay; hon.vx = hon.vy = 0; if (delay <= 0) appearHon(); };
+
+function newGame() {
+  seed = 1 + Math.floor(Math.random() * 1e6); score = 0; $('sc').textContent = 0;
+  lives = LIVES; over = false; showLives();
+  build(); spawn(); fillStars(); placeHon(2); fig.focus({preventScroll: true});
+}
 
 function resizePlay() {
   const d = devicePixelRatio || 1, was = W;
@@ -318,14 +389,12 @@ function resizePlay() {
   if (!W || !H) return;
   pc.width = Math.round(W * d); pc.height = Math.round(H * d);
   px.setTransform(d, 0, 0, d, 0, 0);
-  build();
-  if (!was || me.x > W || me.y > groundTop) spawn();
-  fillStars();
+  build(); spawn(); fillStars(); placeHon(was ? 1 : 2);
 }
 const playRO = new ResizeObserver(resizePlay); playRO.observe(fig);
 
-const box = () => {
-  const S = scale(), b = bounds || {x0: 4, x1: 11, y0: 4, y1: 15};
+const box = s => {
+  const S = scale(), b = s.bounds || {x0: 4, x1: 11, y0: 4, y1: 15};
   return {hw: (b.x1 - b.x0 + 1) * S * .4, hh: (b.y1 - b.y0 + 1) * S * .95};
 };
 
@@ -340,6 +409,7 @@ function starPath(x, y, r) {
 
 const KEYMAP = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'jump', ArrowDown: 'down', ' ': 'jump', a: 'left', d: 'right', w: 'jump', s: 'down'};
 const press = k => {
+  if (over) { if (k === 'jump' && !held.has('jump') && overT > .8) newGame(); held.add(k); return; }
   if (k === 'jump' && !held.has('jump')) me.buf = .14;
   if (k === 'down' && !held.has('down')) me.drop = .25;
   held.add(k);
@@ -352,6 +422,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { const k = KEYMAP[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k) held.delete(k); });
 addEventListener('blur', () => held.clear());
 document.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('change', () => { r.blur(); fig.focus({preventScroll: true}); }));
+fig.addEventListener('pointerdown', () => { if (over && overT > .8) newGame(); });
 
 $('pad').querySelectorAll('button').forEach(b => {
   const k = b.dataset.k;
@@ -360,13 +431,10 @@ $('pad').querySelectorAll('button').forEach(b => {
   b.addEventListener('pointerdown', on);
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => b.addEventListener(t, off));
 });
-$('reset').onclick = () => {
-  seed = 1 + Math.floor(Math.random() * 1e6); score = 0; $('sc').textContent = 0;
-  build(); spawn(); fillStars(); fig.focus({preventScroll: true});
-};
+$('reset').onclick = newGame;
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-Object.assign(me, {buf: 0, drop: 0, coy: 0, inv: 0, ground: false, squash: 0});
+Object.assign(me, {buf: 0, drop: 0, coy: 0, inv: 0, ground: false, squash: 0, safeX: 0, safeY: 0, on: null});
 let prev = performance.now();
 function frame(now) {
   const dt = Math.min(.033, (now - prev) / 1000); prev = now;
@@ -375,41 +443,99 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+/* walking, jumping and landing, shared by you and the chaser */
+function physics(a, ix, spd, hold, {hw, hh}, dt) {
+  a.buf -= dt; a.drop -= dt; a.coy -= dt;
+  if (ix) a.face = ix;
+  a.vx += (ix * spd - a.vx) * (1 - Math.exp((a.ground ? -16 : -7) * dt));
+  if (a.buf > 0 && a.coy > 0) { a.vy = -JUMP; a.buf = a.coy = 0; a.ground = false; }
+  if (!hold && a.vy < 0) a.vy += GRAV * dt * 1.6;
+  a.vy = Math.min(a.vy + GRAV * dt, 1400);
+
+  a.x = clamp(a.x + a.vx * dt, hw, W - hw);
+  for (const s of solids) if (hit(a.x, a.y, hw, hh, s)) {
+    a.x = a.x < s.x + s.w / 2 ? s.x - hw - .01 : s.x + s.w + hw + .01; a.vx = 0;
+  }
+
+  const py = a.y; a.y += a.vy * dt; a.ground = false; a.on = null;
+  const land = (y, o) => { if (a.vy > 500 && !reduced) a.squash = Math.min(.3, a.vy / 3500); a.y = y; a.vy = 0; a.ground = true; a.on = o; };
+  for (const s of solids) if (hit(a.x, a.y, hw, hh, s)) {
+    if (a.vy >= 0 && py - .5 <= s.y) land(s.y, s);
+    else { a.y = s.y + s.h + hh; a.vy = 0; }
+  }
+  if (a.drop <= 0 && a.vy >= 0) for (const p of plats)
+    if (py <= p.y + .5 && a.y >= p.y && a.x + hw > p.x && a.x - hw < p.x + p.w) land(p.y, p);
+  if (a.ground) a.coy = .1;
+  a.squash *= Math.exp(-10 * dt);
+  a.walk = a.ground && Math.abs(a.vx) > 20 ? a.walk + dt * (6 + Math.abs(a.vx) / 40) : 0;
+}
+
+function hurt(txt, lava) {
+  lives--; showLives();
+  pops.push({x: me.x, y: Math.min(me.y, lavaY) - box(sp.me).hh, t: 0, txt, c: '#e5383b'});
+  if (lives <= 0) { over = true; overT = 0; return; }
+  me.inv = 2;
+  if (lava) { me.x = me.safeX; me.y = me.safeY; me.vx = me.vy = 0; }
+  else { me.vy = -JUMP * .45; me.ground = false; hon.stun = 1.5; hon.daze = true; hon.vx = 0; }
+}
+
+function stepHon(dt) {
+  if (!honLevel() || !sp.hon.bounds) { hon.off = true; return; }
+  if (hon.off) { hon.off = false; placeHon(1); }
+  if (hon.gone > 0) { hon.gone -= dt; if (hon.gone <= 0) appearHon(); return; }
+  hon.stun -= dt;
+  const hb = box(sp.hon);
+  let ix = 0;
+  if (hon.stun <= 0) {
+    let tx = me.x;
+    if (me.y < hon.y - T * 1.5) {
+      // you are higher up: head for the platform above that gets closest to you, and jump
+      let bd = Infinity;
+      for (const p of plats) if (p.y < hon.y - T * .8 && p.y > hon.y - T * 5.6) {
+        const x = clamp(me.x, p.x + 12, p.x + p.w - 12), d = Math.abs(x - hon.x) + Math.abs(x - me.x);
+        if (d < bd) { bd = d; tx = x; }
+      }
+      if (bd < Infinity && hon.ground && Math.abs(hon.x - tx) < 14) hon.buf = .1;
+    } else if (me.y > hon.y + T && hon.ground && hon.on && !hon.on.k && supportAt(hon.x, hon.y + 2) !== null) hon.drop = .25;
+    const dx = tx - hon.x;
+    ix = Math.abs(dx) > 8 ? Math.sign(dx) : 0;
+    if (hon.ground && ix) {
+      for (const s of crates()) if (s.y < hon.y - 1 && s.y + s.h >= hon.y - 1) {
+        const gap = ix > 0 ? s.x - (hon.x + hb.hw) : hon.x - hb.hw - (s.x + s.w);
+        if (gap > -2 && gap < 14) hon.buf = .1;
+      }
+      if (supportAt(hon.x + ix * 6, hon.y) === null) {
+        hon.edge ??= Math.random() < .85; // sometimes it forgets to jump and falls in
+        if (hon.edge) hon.buf = .1;
+      } else hon.edge = null;
+    }
+    hon.stuckT += dt;
+    if (Math.abs(hon.x - hon.stuckX) > 30) { hon.stuckT = 0; hon.stuckX = hon.x; }
+    if (hon.stuckT > 2.5 && hon.ground) { hon.buf = .1; hon.stuckT = 0; }
+  }
+  physics(hon, ix, honSpeed(), true, hb, dt);
+  if (hon.y > lavaY + 4) {
+    pops.push({x: hon.x, y: lavaY - 10, t: 0, txt: 'Pššš!', c: '#fb5607'});
+    hon.gone = 3; return;
+  }
+  if (me.inv <= 0 && hon.stun <= 0) {
+    const mb = box(sp.me);
+    if (Math.abs(me.x - hon.x) < (mb.hw + hb.hw) * .8 && me.y - mb.hh * .9 < hon.y && hon.y - hb.hh * .9 < me.y) hurt('Chytil tě!', false);
+  }
+}
+
 function step(dt) {
-  me.buf -= dt; me.drop -= dt; me.coy -= dt; me.inv -= dt;
+  if (over) { overT += dt; return; }
+  if (!sp.me.bounds) return;
+  me.inv -= dt;
   const ix = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
-  if (ix) me.face = ix;
-  me.vx += (ix * speed() - me.vx) * (1 - Math.exp((me.ground ? -16 : -7) * dt));
-  if (me.buf > 0 && me.coy > 0) { me.vy = -JUMP; me.buf = me.coy = 0; me.ground = false; }
-  if (!held.has('jump') && me.vy < 0) me.vy += GRAV * dt * 1.6;
-  me.vy = Math.min(me.vy + GRAV * dt, 1400);
-  const {hw, hh} = box();
+  const {hw, hh} = box(sp.me);
+  physics(me, ix, speed(), held.has('jump'), {hw, hh}, dt);
+  if (me.ground && supportAt(me.x, me.y) === me.y) { me.safeX = me.x; me.safeY = me.y; }
+  if (me.y > lavaY + 4) { hurt('Au, láva!', true); if (over) return; }
+  stepHon(dt);
+  if (over) return;
 
-  me.x = clamp(me.x + me.vx * dt, hw, W - hw);
-  for (const s of solids) if (s.k === 'c' && hit(me.x, me.y, hw, hh, s)) {
-    me.x = me.x < s.x + s.w / 2 ? s.x - hw - .01 : s.x + s.w + hw + .01; me.vx = 0;
-  }
-
-  const py = me.y; me.y += me.vy * dt; me.ground = false;
-  const land = y => { if (me.vy > 500 && !reduced) me.squash = Math.min(.3, me.vy / 3500); me.y = y; me.vy = 0; me.ground = true; };
-  for (const s of solids) if (hit(me.x, me.y, hw, hh, s)) {
-    if (me.vy >= 0 && py - .5 <= s.y) land(s.y);
-    else { me.y = s.y + s.h + hh; me.vy = 0; }
-  }
-  if (me.drop <= 0 && me.vy >= 0) for (const p of plats)
-    if (py <= p.y + .5 && me.y >= p.y && me.x + hw > p.x && me.x - hw < p.x + p.w) land(p.y);
-  if (me.ground) me.coy = .1;
-  if (me.y - hh > H + 100) spawn();
-  me.squash *= Math.exp(-10 * dt);
-  me.walk = me.ground && Math.abs(me.vx) > 20 ? me.walk + dt * (6 + Math.abs(me.vx) / 40) : 0;
-
-  if (me.inv <= 0) for (const b of blots) if (hit(me.x, me.y, hw * .7, hh, b)) {
-    me.inv = 1.2; me.vy = -JUMP * .55; me.ground = false;
-    me.vx = (me.x < b.x + b.w / 2 ? -1 : 1) * 380;
-    score = Math.max(0, score - 1); $('sc').textContent = score;
-    pops.push({x: me.x, y: me.y - hh, t: 0, txt: 'Au!', c: '#e5383b'});
-    break;
-  }
   const cy = me.y - hh / 2, r = Math.max(hw, hh / 2) + 10;
   for (let i = stars.length - 1; i >= 0; i--) {
     const s = stars[i];
@@ -427,6 +553,19 @@ function hatch(x, y, w, h, gap) {
   px.stroke(); px.restore();
 }
 
+function drawActor(a, s) {
+  const S = scale(), b = s.bounds, cx = (b.x0 + b.x1 + 1) / 2;
+  const st = a.ground || reduced ? 0 : Math.min(.12, Math.abs(a.vy) / 7000);
+  const sy = 1 - a.squash + st, sxx = 1 + a.squash * .8 - st * .5;
+  const bob = reduced ? 0 : Math.abs(Math.sin(a.walk)) * S;
+  px.save();
+  px.translate(a.x, a.y - bob);
+  px.scale(a.face * sxx, sy);
+  px.imageSmoothingEnabled = false;
+  px.drawImage(s.cv, -cx * S, -(b.y1 + 1) * S, N * S, N * S);
+  px.restore();
+}
+
 function draw(dt, t) {
   if (!W) return;
   const paper = cssv('--paper'), line = cssv('--line'), line2 = cssv('--line2'), ink = cssv('--ink');
@@ -435,11 +574,33 @@ function draw(dt, t) {
   for (let x = 0, i = 0; x <= W; x += T, i++) { px.strokeStyle = i % 5 ? line : line2; px.beginPath(); px.moveTo(x + .5, 0); px.lineTo(x + .5, H); px.stroke(); }
   for (let y = 0, i = 0; y <= H; y += T, i++) { px.strokeStyle = i % 5 ? line : line2; px.beginPath(); px.moveTo(0, y + .5); px.lineTo(W, y + .5); px.stroke(); }
 
-  // ground: pencil-hatched strip
-  px.strokeStyle = ink; px.globalAlpha = .35; px.lineWidth = 1.5;
-  hatch(0, groundTop, W, H - groundTop, 7);
-  px.globalAlpha = 1; px.lineWidth = 3;
-  px.beginPath(); px.moveTo(0, groundTop + 1.5); px.lineTo(W, groundTop + 1.5); px.stroke();
+  // lava pools: glow, wavy hot surface, bubbles
+  for (const p of pools) {
+    const gl = px.createLinearGradient(0, lavaY - 44, 0, lavaY);
+    gl.addColorStop(0, 'rgb(255 110 20 / 0)'); gl.addColorStop(1, 'rgb(255 110 20 / .35)');
+    px.fillStyle = gl; px.fillRect(p.x, lavaY - 44, p.w, 44);
+    const g = px.createLinearGradient(0, lavaY - 4, 0, H);
+    g.addColorStop(0, '#ffb703'); g.addColorStop(.2, '#fb5607'); g.addColorStop(1, '#b5121b');
+    px.fillStyle = g; px.beginPath(); px.moveTo(p.x, H);
+    for (let x = p.x; x < p.x + p.w + 4; x += 4) { const xx = Math.min(x, p.x + p.w); px.lineTo(xx, lavaY + (reduced ? 0 : Math.sin(xx / 9 + t * 3) * 2.5)); }
+    px.lineTo(p.x + p.w, H); px.closePath(); px.fill();
+    if (!reduced) for (let i = 0; i < 3; i++) {
+      const ph = (t * .7 + i * .37 + p.x * .013) % 1, bx = p.x + p.w * (.15 + .7 * ((i * .31 + p.x * .007) % 1));
+      px.fillStyle = `rgb(255 225 110 / ${1 - ph})`; px.beginPath(); px.arc(bx, lavaY + 12 - ph * 18, 2 + ph * 2, 0, Math.PI * 2); px.fill();
+    }
+  }
+
+  // islands: pencil-hatched rock
+  for (const s of islands()) {
+    const x0 = Math.max(0, s.x), x1 = Math.min(W, s.x + s.w);
+    px.strokeStyle = ink; px.globalAlpha = .35; px.lineWidth = 1.5;
+    hatch(x0, groundTop, x1 - x0, H - groundTop, 7);
+    px.globalAlpha = 1; px.lineWidth = 3; px.beginPath();
+    px.moveTo(x0, groundTop + 1.5); px.lineTo(x1, groundTop + 1.5);
+    if (s.x > 0) { px.moveTo(x0 + 1.5, groundTop); px.lineTo(x0 + 1.5, H); }
+    if (s.x + s.w < W) { px.moveTo(x1 - 1.5, groundTop); px.lineTo(x1 - 1.5, H); }
+    px.stroke();
+  }
 
   // platforms: ruled pencil bars
   for (const p of plats) {
@@ -456,16 +617,6 @@ function draw(dt, t) {
     px.fillStyle = 'rgb(255 255 255 / .25)'; px.fillRect(x + 2, y + 2, T - 4, 2);
   }
 
-  // ink blots (hazard)
-  for (const b of blots) {
-    const cx = b.x + b.w / 2;
-    px.fillStyle = '#2b3fd1';
-    px.beginPath(); px.ellipse(cx, groundTop, b.w / 2 + 2, 8, 0, Math.PI, 0); px.fill();
-    px.beginPath(); px.ellipse(cx, groundTop + 1, b.w / 2 + 6, 3, 0, 0, Math.PI * 2); px.fill();
-    for (const [dx, dy, r] of [[-b.w / 2 - 6, -6, 2.5], [b.w / 2 + 5, -9, 2], [4, -13, 2.2]]) { px.beginPath(); px.arc(cx + dx, groundTop + dy, r, 0, Math.PI * 2); px.fill(); }
-    px.fillStyle = 'rgb(255 255 255 / .55)'; px.beginPath(); px.ellipse(cx - 5, groundTop - 4, 4, 1.6, -.3, 0, Math.PI * 2); px.fill();
-  }
-
   for (const s of stars) {
     const r = 11 + (reduced ? 0 : Math.sin(t * 3 + s.t) * 1.5);
     starPath(s.x, s.y, r); px.fillStyle = '#ffc93c'; px.fill();
@@ -473,36 +624,36 @@ function draw(dt, t) {
   }
   for (let i = pops.length - 1; i >= 0; i--) {
     const p = pops[i]; p.t += dt;
-    if (p.t > .6) { pops.splice(i, 1); continue; }
-    px.globalAlpha = 1 - p.t / .6;
+    if (p.t > .8) { pops.splice(i, 1); continue; }
+    px.globalAlpha = 1 - p.t / .8;
     px.fillStyle = p.c; px.font = '700 18px Nunito, sans-serif'; px.textAlign = 'center';
     px.fillText(p.txt, p.x, p.y - 14 - p.t * 50);
     if (p.ring) { starPath(p.x, p.y, 11 + p.t * 30); px.strokeStyle = '#ffc93c'; px.lineWidth = 2; px.stroke(); }
     px.globalAlpha = 1;
   }
 
-  if (!bounds) {
+  if (!hon.off && hon.gone <= 0 && sp.hon.bounds && honLevel()) {
+    drawActor(hon, sp.hon);
+    if (hon.stun > 0 && hon.daze) { px.font = '20px serif'; px.textAlign = 'center'; px.fillText('💫', hon.x, hon.y - box(sp.hon).hh - 6); }
+  }
+  if (!sp.me.bounds) {
     px.fillStyle = ink; px.font = '400 24px "Patrick Hand", cursive'; px.textAlign = 'center';
     px.fillText('Nakresli vlevo postavičku', W / 2, H / 2);
-    return;
+  } else if (!(me.inv > 0 && Math.floor(me.inv * 10) % 2)) drawActor(me, sp.me);
+
+  if (over) {
+    px.fillStyle = 'rgb(0 0 0 / .5)'; px.fillRect(0, 0, W, H);
+    px.fillStyle = '#fff'; px.textAlign = 'center';
+    px.font = '400 46px "Patrick Hand", cursive'; px.fillText('Konec hry!', W / 2, H / 2 - 30);
+    px.font = '400 30px "Patrick Hand", cursive'; px.fillText(`Hvězdičky: ${score}`, W / 2, H / 2 + 12);
+    if (overT > .8) { px.font = '700 17px Nunito, sans-serif'; px.fillText('Skok nebo klik = nová hra', W / 2, H / 2 + 50); }
   }
-  if (me.inv > 0 && Math.floor(me.inv * 10) % 2) return;
-  const S = scale(), b = bounds, cx = (b.x0 + b.x1 + 1) / 2;
-  const st = me.ground || reduced ? 0 : Math.min(.12, Math.abs(me.vy) / 7000);
-  const sy = 1 - me.squash + st, sxx = 1 + me.squash * .8 - st * .5;
-  const bob = reduced ? 0 : Math.abs(Math.sin(me.walk)) * S;
-  px.save();
-  px.translate(me.x, me.y - bob);
-  px.scale(me.face * sxx, sy);
-  px.imageSmoothingEnabled = false;
-  px.drawImage(sprite, -cx * S, -(b.y1 + 1) * S, N * S, N * S);
-  px.restore();
 }
 
 /* ---------- saved characters ---------- */
 const g2s = g => g.map(c => c || '.').join('');
 const s2g = s => typeof s === 'string' && s.length === N * N ? s.split('').map(c => COLORS[c] ? c : '') : null;
-const FROG_S = g2s(fromRows(FROG));
+const SAMPLES_S = new Set([g2s(fromRows(FROG)), g2s(fromRows(GHOST))]);
 const blank = s => !s || /^\.+$/.test(s);
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const hhmm = () => new Date().toLocaleTimeString('cs-CZ', {hour: '2-digit', minute: '2-digit'});
@@ -533,7 +684,7 @@ async function removeChar(id) {
 function scheduleCur() {
   clearTimeout(curTimer);
   curTimer = setTimeout(async () => {
-    const g = g2s(grid);
+    const g = g2s(grids.me);
     if (!store || g === curSent) return;
     curSent = g;
     try { await store.doc('aktualni').set({g, at: Date.now()}); } catch (e) { curSent = ''; }
@@ -542,7 +693,7 @@ function scheduleCur() {
 /* keep an unsaved drawing before something replaces it */
 function protect() {
   const g = g2s(grid);
-  if (blank(g) || g === FROG_S || chars.some(c => c.g === g)) return;
+  if (blank(g) || SAMPLES_S.has(g) || chars.some(c => c.g === g)) return;
   const name = 'Kresba ' + hhmm();
   put({id: newId(), name, g, at: Date.now()});
   note(`Rozkreslenou postavu jsem schoval jako „${name}“.`);
@@ -550,7 +701,7 @@ function protect() {
 function rescue(cur) {
   const seen = new Set();
   for (const g of bootCands) {
-    if (blank(g) || g === FROG_S || g === cur || seen.has(g) || chars.some(c => c.g === g)) continue;
+    if (blank(g) || SAMPLES_S.has(g) || g === cur || seen.has(g) || chars.some(c => c.g === g)) continue;
     seen.add(g);
     put({id: newId(), name: 'Obnovená kresba', g, at: Date.now()});
     note('Našel jsem v prohlížeči starší kresbu a uložil ji jako „Obnovená kresba“.');
@@ -625,7 +776,10 @@ async function initStore() {
     if (first) {
       first = false; clearTimeout(timer);
       curSent = cur;
-      if (cur && !touched && cur !== g2s(grid)) { grid = s2g(cur); buildSprite(); drawEd(); try { localStorage.setItem('kh-grid', JSON.stringify(grid)); } catch (e) {} }
+      if (cur && !touched && cur !== g2s(grids.me)) {
+        grids.me = s2g(cur); if (target === 'me') grid = grids.me;
+        buildSprite('me'); drawEd(); try { localStorage.setItem('kh-grid', JSON.stringify(grids.me)); } catch (e) {}
+      }
       for (const c of local) if (!chars.some(x => x.id === c.id || x.g === c.g)) await put(c);
       rescue(cur);
       if (!$('note').textContent) note('Postavy se ukládají k tvému účtu, najdeš je i na jiném počítači.');
@@ -639,19 +793,23 @@ function start(data) {
   try {
     const ls = JSON.parse(localStorage.getItem('kh-grid') || 'null');
     for (const v of [data.grid, ls]) if (Array.isArray(v) && v.length === N * N) bootCands.push(g2s(v.map(c => COLORS[c] ? c : '')));
-    if (bootCands.length) grid = s2g(bootCands[0]);
+    if (bootCands.length) grid = grids.me = s2g(bootCands[0]);
+    const lsHon = JSON.parse(localStorage.getItem('kh-honic') || 'null');
+    const hv = [data.honic, lsHon].find(v => Array.isArray(v) && v.length === N * N);
+    if (hv) grids.hon = hv.map(c => COLORS[c] ? c : '');
   } catch (e) {}
   chars = localChars(); renderChars();
   if (data.score) { score = data.score; $('sc').textContent = score; }
   if (data.speed) $('spd').value = data.speed;
   if (data.size) $('siz').value = data.size;
+  if (data.hon != null) $('hon').value = data.hon;
   if (data.seed) seed = data.seed;
-  buildSprite(); drawEd(); resizePlay();
+  buildSprite('me'); buildSprite('hon'); drawEd(); showLives(); resizePlay();
   fig.focus({preventScroll: true});
   requestAnimationFrame(t => { prev = t; requestAnimationFrame(frame); });
   initStore();
 }
-window.claude?.hot?.snapshot?.(() => ({grid, score, speed: +$('spd').value, size: +$('siz').value, seed}));
+window.claude?.hot?.snapshot?.(() => ({grid: grids.me, honic: grids.hon, score, speed: +$('spd').value, size: +$('siz').value, hon: +$('hon').value, seed}));
 const retheme = () => { readTones(); drawEd(); };
 const tm = matchMedia('(prefers-color-scheme: dark)');
 tm.addEventListener?.('change', retheme);

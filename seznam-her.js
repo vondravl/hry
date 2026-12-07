@@ -48,7 +48,7 @@ const SEZNAM_HER = [
   {
     slozka: 'kostkovana-hra',
     nazev: 'Kostkovaná hra',
-    popis: 'Nakresli postavičku do čtverečků a sbírej s ní hvězdičky po sešitě.',
+    popis: 'Nakresli sebe i honiče, skákej po ostrůvcích nad lávou a sbírej hvězdičky.',
     ikona: '✏️',
     barva: '#2350c8',
     autori: [], // doplnit přezdívky autorů
