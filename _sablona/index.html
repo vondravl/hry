@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Šablona hry – Chyť hvězdu</title>
+<!--
+  ŠABLONA NOVÉ HRY. Zkopíruj celou složku _sablona pod novým jménem
+  (malá písmena, pomlčky, bez diakritiky), přepiš hru a přidej ji do seznam-her.js.
+
+  Co šablona ukazuje:
+    1. dva společné skripty v <head> (hráč + rekordy) – odznak "Hraje: …"
+       a odkaz "← Všechny hry" se objeví samy,
+    2. Rekordy.uloz(…) na konci hry,
+    3. Rekordy.tabulka(…) pro síň slávy,
+    4. addEventListener('hrac-zmena', …) – když se hráč přepne.
+-->
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-block-size: 100dvh; display: grid; place-content: center; gap: 16px;
+    font: 18px/1.4 ui-rounded, system-ui, sans-serif; text-align: center;
+    background: light-dark(#e8f0ff, #0c1530); color: light-dark(#1b2a4a, #e8eefc);
+  }
+  h1 { margin: 0; }
+  #pole {
+    position: relative; inline-size: min(90vw, 520px); aspect-ratio: 4 / 3;
+    background: light-dark(#fff, #16203a); border-radius: 18px; overflow: hidden;
+  }
+  #hvezda {
+    position: absolute; font-size: 44px; border: 0; background: none; cursor: pointer;
+    translate: -50% -50%; padding: 0;
+  }
+  #start { font: inherit; font-weight: 700; padding-block: 10px; padding-inline: 22px; border: 0; border-radius: 12px; background: #2a9d4b; color: #fff; cursor: pointer; }
+  [data-hrac-odznak] { justify-self: center; }
+  #sin { inline-size: min(90vw, 320px); margin-inline: auto; text-align: start; }
+</style>
+<script src="../spolecne/hrac.js"></script>
+<script src="../spolecne/rekordy.js"></script>
+</head>
+<body>
+  <!-- Odznak hráče sem; bez tohoto prvku by plaval dole uprostřed obrazovky. -->
+  <span data-hrac-odznak></span>
+  <h1>Chyť hvězdu ⭐</h1>
+  <p>Za 15 sekund chyť co nejvíc hvězd. Skóre: <b id="skore">0</b> · Čas: <b id="cas">15</b> s</p>
+  <div id="pole"><button id="hvezda" hidden aria-label="Hvězda">⭐</button></div>
+  <p><button id="start">Start</button></p>
+  <p id="zprava" aria-live="polite"></p>
+  <section id="sin" aria-label="Síň slávy"></section>
+
+<script>
+const HRA = '_sablona/hvezdy';          // klíč tabulky: "<složka>/<co se měří>"
+const DELKA = 15;
+const $ = (id) => document.getElementById(id);
+let skore = 0, zbyva = 0, casovac = 0;
+
+const ukazSin = () => Rekordy.tabulka(HRA, $('sin'), { pocet: 5, jednotka: ' ★' });
+ukazSin();
+addEventListener('hrac-zmena', ukazSin);
+
+const presun = () => {
+  $('hvezda').style.insetInlineStart = `${10 + Math.random() * 80}%`;
+  $('hvezda').style.insetBlockStart = `${10 + Math.random() * 80}%`;
+};
+
+$('hvezda').onclick = () => { skore++; $('skore').textContent = skore; presun(); };
+
+$('start').onclick = async () => {
+  await Hrac.zajisti();                 // kdo hraje? (zeptá se jen poprvé)
+  skore = 0; zbyva = DELKA; $('skore').textContent = 0; $('zprava').textContent = '';
+  $('hvezda').hidden = false; $('start').disabled = true; presun();
+  clearInterval(casovac);
+  casovac = setInterval(() => {
+    $('cas').textContent = --zbyva;
+    if (zbyva > 0) return;
+    clearInterval(casovac);
+    konec();
+  }, 1000);
+};
+
+async function konec() {
+  $('hvezda').hidden = true; $('start').disabled = false;
+  const { novyOsobni, predchozi, poradi } = await Rekordy.uloz(HRA, skore);  // větší je lepší
+  $('zprava').textContent = novyOsobni
+    ? `Nový osobní rekord: ${skore}! Jsi ${poradi}. v síni slávy.`
+    : `${skore} hvězd. Tvůj rekord je ${predchozi}.`;
+  ukazSin();
+}
+</script>
+</body>
+</html>

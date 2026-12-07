@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naše hry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&family=Nunito:wght@500;700;800&display=swap&subset=latin-ext" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light dark;
+  --pozadi: light-dark(#2350c8, #0c1530);
+  --papir: light-dark(#fffdf8, #16203a);
+  --inkoust: light-dark(#1b2a4a, #e8eefc);
+  --jemny: light-dark(#5b6b8c, #9fb0d3);
+  --linka: light-dark(#cfe0f6, #26375c);
+  --hvezda: #f6c945;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-block-size: 100dvh;
+  font: 17px/1.5 Nunito, system-ui, sans-serif;
+  color: var(--inkoust);
+  background:
+    radial-gradient(circle at 1px 1px, rgb(255 255 255 / .12) 1px, transparent 0) 0 0 / 22px 22px,
+    var(--pozadi);
+}
+header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px;
+  padding-block: 28px 8px; padding-inline: max(4vw, 18px);
+  color: #fff;
+  & h1 { margin: 0; font: 400 clamp(40px, 6vw, 64px)/1 "Patrick Hand", cursive; }
+  & p { margin: 0; opacity: .85; }
+  & .hrac-odznak { margin-inline-start: auto; font-size: 16px; }
+}
+main {
+  display: grid; gap: 22px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  padding-block: 18px 40px; padding-inline: max(4vw, 18px);
+}
+.hra {
+  --barva: #2a9d4b;
+  display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+  background: var(--papir); border-radius: 18px;
+  box-shadow: 0 2px 0 rgb(0 0 0 / .12), 0 12px 28px rgb(0 0 0 / .22);
+  transition: translate .15s, box-shadow .15s;
+  &:has(.hrat:hover, .hrat:focus-visible) {
+    translate: 0 -4px;
+    box-shadow: 0 2px 0 rgb(0 0 0 / .12), 0 18px 36px rgb(0 0 0 / .3);
+  }
+}
+.hrat {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; align-items: center;
+  padding: 18px 20px; text-decoration: none; color: #fff;
+  background: linear-gradient(135deg, var(--barva), oklch(from var(--barva) calc(l - .12) c h));
+  &:focus-visible { outline: 4px solid var(--hvezda); outline-offset: -4px; }
+  & .ikona { grid-row: span 2; font-size: 54px; line-height: 1; }
+  & h2 { margin: 0; font: 400 32px/1.05 "Patrick Hand", cursive; text-wrap: balance; }
+  & .tlacitko {
+    justify-self: start; font-weight: 800; font-size: 15px;
+    background: rgb(255 255 255 / .22); border-radius: 999px;
+    padding-block: 4px; padding-inline: 14px;
+  }
+}
+.obsah {
+  display: grid; align-content: start; gap: 12px; padding: 14px 20px 18px;
+  & > p { margin: 0; }
+  & .autori { font-size: 14px; color: var(--jemny); }
+}
+.sin {
+  border-block-start: 1.5px dashed var(--linka); padding-block-start: 10px;
+  & h3 { margin: 0 0 6px; font: 400 22px/1.1 "Patrick Hand", cursive; }
+  & h4 { margin: 8px 0 4px; font-size: 14px; color: var(--jemny); font-weight: 700; }
+  & ol.rekordy { font-size: 15px; }
+  & .rekordy-prazdne { font-size: 14px; }
+}
+footer {
+  color: rgb(255 255 255 / .75); font-size: 14px; text-align: center;
+  padding-block: 0 28px; padding-inline: 18px;
+  & p { margin: 0; max-inline-size: 60ch; margin-inline: auto; text-wrap: pretty; }
+}
+@media (prefers-reduced-motion: reduce) { .hra { transition: none; } }
+</style>
+<script src="spolecne/hrac.js"></script>
+<script src="spolecne/rekordy.js"></script>
+<script src="seznam-her.js"></script>
+</head>
+<body>
+<header>
+  <h1>Naše hry</h1>
+  <p>Hry, které jsme si vymysleli a naprogramovali. Vyber si a hraj!</p>
+  <span data-hrac-odznak></span>
+</header>
+
+<main id="hry" aria-label="Seznam her"></main>
+
+<template id="karta">
+  <article class="hra">
+    <a class="hrat">
+      <span class="ikona" aria-hidden="true"></span>
+      <h2></h2>
+      <span class="tlacitko">Hrát ▶</span>
+    </a>
+    <div class="obsah">
+      <p class="popis"></p>
+      <p class="autori"></p>
+      <section class="sin">
+        <h3>Síň slávy</h3>
+      </section>
+    </div>
+  </article>
+</template>
+
+<footer>
+  <p>Rekordy se zatím ukládají jen v tomhle prohlížeči: na jiném počítači uvidíš jiné.</p>
+</footer>
+
+<script>
+const seznam = document.getElementById('hry');
+const sablona = document.getElementById('karta');
+const tabulky = [];
+
+for (const hra of SEZNAM_HER) {
+  const karta = sablona.content.cloneNode(true);
+  const clanek = karta.querySelector('.hra');
+  clanek.style.setProperty('--barva', hra.barva ?? '#2a9d4b');
+  const odkaz = karta.querySelector('.hrat');
+  odkaz.href = `${hra.slozka}/`;
+  karta.querySelector('.ikona').textContent = hra.ikona ?? '🎮';
+  karta.querySelector('h2').textContent = hra.nazev;
+  karta.querySelector('.popis').textContent = hra.popis ?? '';
+  const autori = karta.querySelector('.autori');
+  const kdo = (hra.autori ?? []).join(', ');
+  autori.textContent = [kdo && `Vymysleli: ${kdo}`, hra.rok].filter(Boolean).join(' · ');
+  const sin = karta.querySelector('.sin');
+  if (!hra.rekordy?.length) sin.remove();
+  for (const r of hra.rekordy ?? []) {
+    if (hra.rekordy.length > 1) {
+      const h4 = document.createElement('h4');
+      h4.textContent = r.nazev;
+      sin.append(h4);
+    } else {
+      sin.querySelector('h3').textContent = `Síň slávy · ${r.nazev}`;
+    }
+    const misto = document.createElement('div');
+    sin.append(misto);
+    tabulky.push([r, misto]);
+  }
+  seznam.append(karta);
+}
+
+const vykresliTabulky = () => {
+  for (const [r, misto] of tabulky) {
+    Rekordy.tabulka(r.klic, misto, {
+      pocet: 3, jednotka: r.jednotka ?? '', desetin: r.desetin ?? 0,
+      prazdna: 'Zatím nikdo. Buď první!',
+    });
+  }
+};
+vykresliTabulky();
+addEventListener('hrac-zmena', vykresliTabulky);
+// Po návratu ze hry tlačítkem Zpět ukaž čerstvé rekordy.
+addEventListener('pageshow', (e) => { if (e.persisted) vykresliTabulky(); });
+</script>
+</body>
+</html>

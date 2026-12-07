@@ -1,0 +1,1456 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Žabák vs. Stromek – vánoční kvákaná</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1530; }
+  canvas { display: block; }
+</style>
+<script src="../spolecne/hrac.js"></script>
+<script src="../spolecne/rekordy.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+const TAU = Math.PI * 2;
+const FONT = 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Trebuchet MS", system-ui, sans-serif';
+const LEVELS = [
+  { name: "Malý stromek", place: "Zasněžená vesnice", size: 0.8, hp: 10, speed: 75, extra: 60, dash: false, jumpy: false, throw3: false,
+    obs: [["ginger", 0.1, 0.14, 40], ["snowman", 0.46, 0.22, 26], ["stump", 0.6, 0.8, 22], ["rock", 0.3, 0.78, 24], ["gifts", 0.84, 0.1, 24]] },
+  { name: "Velký stromek", place: "Zamrzlý rybník", size: 1.3, hp: 20, speed: 80, extra: 90, dash: true, jumpy: true, throw3: true,
+    obs: [["igloo", 0.07, 0.42, 40], ["snowman", 0.5, 0.48, 28], ["ice", 0.36, 0.18, 26], ["ice", 0.62, 0.82, 26], ["rock", 0.18, 0.88, 30],
+          ["rock", 0.8, 0.16, 28], ["ice", 0.88, 0.75, 22]] },
+];
+const OBS_Y = 1.6;
+let level = 0, obstacles = [], house = null;
+const HIDE_T = 4, HIDE_CD = 6;
+const isHouse = (o) => o.type === "ginger" || o.type === "igloo";
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+
+let W, H, DPR, S, HORIZON, TOP, BOT, LEFT, RIGHT, CROAK_R;
+let bg, stars = [], flakes = [];
+let state = "menu", paused = false, gt = 0, time = 0, endT = 0, shake = 0;
+let frog, tree, parts = [], waves = [], shots = [], gifts = [], giftT = 0, heartT = 0, banner = null;
+const POWER_T = 6;
+/* rekordy: osobní nejlepší čas a síň slávy (top 3) pro každý level */
+const HRA = (lv) => `zabak-vs-stromek/level-${lv + 1}`;
+const bests = LEVELS.map(() => 0);
+const sinSlavy = LEVELS.map(() => []);
+async function nactiRekordy() {
+  for (let i = 0; i < LEVELS.length; i++) {
+    bests[i] = (await Rekordy.osobni(HRA(i)))?.hodnota ?? 0;
+    sinSlavy[i] = await Rekordy.top(HRA(i), 3);
+  }
+}
+nactiRekordy();
+addEventListener("hrac-zmena", nactiRekordy);
+
+/* ---------- ozdoby na stromku (x, y, barva) ---------- */
+const ORN = [
+  [-42, -46, "#e53935"], [42, -46, "#1e88e5"], [-20, -38, "#fdd835"], [22, -36, "#ab47bc"],
+  [-38, -88, "#29b6f6"], [38, -88, "#e53935"], [-18, -118, "#fdd835"], [18, -116, "#ec407a"],
+  [-20, -140, "#1e88e5"], [20, -142, "#e53935"], [0, -160, "#fdd835"],
+];
+
+/* ---------- velikost a scenérie ---------- */
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = (W * DPR) | 0; cv.height = (H * DPR) | 0;
+  cv.style.width = W + "px"; cv.style.height = H + "px";
+  S = clamp(Math.min(W / 1100, H / 760), 0.55, 1.3);
+  HORIZON = H * 0.36; TOP = H * 0.47; BOT = H - 26 * S; LEFT = 50 * S; RIGHT = W - 50 * S;
+  CROAK_R = 190 * S;
+  buildScenery();
+  buildObstacles();
+  if (!flakes.length) for (let i = 0; i < 170; i++) flakes.push(newFlake(true));
+}
+
+function seeded(seed) {
+  return () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildScenery() {
+  const r = seeded(7);
+  bg = document.createElement("canvas");
+  bg.width = cv.width; bg.height = cv.height;
+  const g = bg.getContext("2d");
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  if (level === 1) pondScenery(g, r);
+  else {
+  // obloha
+  let gr = g.createLinearGradient(0, 0, 0, HORIZON + 40 * S);
+  gr.addColorStop(0, "#081129"); gr.addColorStop(0.6, "#1c2f60"); gr.addColorStop(1, "#3f5d95");
+  g.fillStyle = gr; g.fillRect(0, 0, W, HORIZON + 80 * S);
+
+  // měsíc
+  const mx = W * 0.86, my = H * 0.13, mr = 38 * S;
+  gr = g.createRadialGradient(mx, my, mr * 0.5, mx, my, mr * 4);
+  gr.addColorStop(0, "rgba(255,248,210,0.35)"); gr.addColorStop(1, "rgba(255,248,210,0)");
+  g.fillStyle = gr; g.fillRect(mx - mr * 4, my - mr * 4, mr * 8, mr * 8);
+  g.fillStyle = "#fff6d5"; g.beginPath(); g.arc(mx, my, mr, 0, TAU); g.fill();
+  g.fillStyle = "rgba(220,205,160,0.5)";
+  [[-12, -8, 7], [10, 6, 9], [-6, 16, 5]].forEach(([dx, dy, rr]) => {
+    g.beginPath(); g.arc(mx + dx * S, my + dy * S, rr * S, 0, TAU); g.fill();
+  });
+
+  // vzdálené kopce
+  const farY = (x) => HORIZON - (28 + 22 * Math.sin(x * 0.004 + 1) + 14 * Math.sin(x * 0.011)) * S;
+  g.fillStyle = "#93acd3";
+  g.beginPath(); g.moveTo(0, H);
+  for (let x = 0; x <= W + 10; x += 10) g.lineTo(x, farY(x));
+  g.lineTo(W, H); g.fill();
+  // lesík na kopcích
+  g.fillStyle = "#4d6c9c";
+  for (let i = 0; i < W / (26 * S); i++) {
+    const x = r() * W, y = farY(x) + 4 * S, h = (16 + r() * 22) * S;
+    g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.32, y); g.lineTo(x - h * 0.32, y); g.fill();
+  }
+
+  // bližší kopce = sníh
+  const nearY = (x) => HORIZON + 22 * S - (14 * Math.sin(x * 0.006) + 9 * Math.sin(x * 0.017 + 2)) * S;
+  gr = g.createLinearGradient(0, HORIZON, 0, H);
+  gr.addColorStop(0, "#eef4fc"); gr.addColorStop(1, "#c8d9ef");
+  g.fillStyle = gr;
+  g.beginPath(); g.moveTo(0, H);
+  for (let x = 0; x <= W + 10; x += 10) g.lineTo(x, nearY(x));
+  g.lineTo(W, H); g.fill();
+
+  // chaloupky s rozsvícenými okny
+  [[0.12, 1], [0.58, 0.8]].forEach(([fx, sc]) => {
+    const x = W * fx, y = nearY(W * fx) + 6 * S, s = 34 * S * sc;
+    g.fillStyle = "#8d5a3b"; g.fillRect(x - s, y - s * 1.1, s * 2, s * 1.1);
+    g.fillStyle = "#fbfdff";
+    g.beginPath(); g.moveTo(x - s * 1.25, y - s * 1.05); g.lineTo(x, y - s * 2); g.lineTo(x + s * 1.25, y - s * 1.05); g.fill();
+    g.fillStyle = "#ffd36b"; g.shadowColor = "#ffcc55"; g.shadowBlur = 14 * S;
+    g.fillRect(x - s * 0.7, y - s * 0.8, s * 0.45, s * 0.4);
+    g.fillRect(x + s * 0.25, y - s * 0.8, s * 0.45, s * 0.4);
+    g.shadowBlur = 0;
+  });
+
+  // třpytky ve sněhu
+  for (let i = 0; i < W * H / 9000; i++) {
+    const x = r() * W, y = HORIZON + 30 * S + r() * (H - HORIZON);
+    g.fillStyle = r() < 0.5 ? "rgba(255,255,255,0.9)" : "rgba(150,185,230,0.45)";
+    g.fillRect(x, y, 2, 2);
+  }
+
+  // plůtek – horní hranice hřiště
+  const fy = TOP - 6 * S;
+  g.strokeStyle = "#8a5a36"; g.lineWidth = 5 * S;
+  g.beginPath(); g.moveTo(0, fy - 18 * S); g.lineTo(W, fy - 18 * S); g.moveTo(0, fy - 6 * S); g.lineTo(W, fy - 6 * S); g.stroke();
+  for (let x = 10 * S; x < W; x += 64 * S) {
+    g.fillStyle = "#9b6a43"; g.fillRect(x - 4 * S, fy - 32 * S, 8 * S, 34 * S);
+    g.fillStyle = "#ffffff"; g.beginPath(); g.ellipse(x, fy - 32 * S, 7 * S, 4 * S, 0, 0, TAU); g.fill();
+  }
+
+  }
+  // hvězdy
+  stars = [];
+  for (let i = 0; i < 90; i++) stars.push({ x: r() * W, y: r() * HORIZON * 0.9, s: (0.6 + r() * 1.6) * S, ph: r() * TAU });
+}
+
+function pondScenery(g, r) {
+  let gr = g.createLinearGradient(0, 0, 0, HORIZON + 40 * S);
+  gr.addColorStop(0, "#030716"); gr.addColorStop(0.55, "#0b1c3a"); gr.addColorStop(1, "#1f4060");
+  g.fillStyle = gr; g.fillRect(0, 0, W, HORIZON + 80 * S);
+  // polární záře
+  g.globalCompositeOperation = "lighter";
+  [["90,255,170", 0.08, 0.32, 0.004, 1], ["110,200,255", 0.15, 0.22, 0.006, 3], ["210,120,255", 0.04, 0.14, 0.003, 5]].forEach(([c, yy, a, f, ph]) => {
+    for (let x = 0; x < W; x += 4) {
+      const y0 = H * yy + Math.sin(x * f + ph) * 28 * S + Math.sin(x * f * 2.7) * 10 * S;
+      const len = (70 + 45 * Math.sin(x * f * 1.7 + ph)) * S;
+      const lg = g.createLinearGradient(0, y0, 0, y0 + len);
+      lg.addColorStop(0, `rgba(${c},0)`); lg.addColorStop(0.35, `rgba(${c},${a})`); lg.addColorStop(1, `rgba(${c},0)`);
+      g.fillStyle = lg; g.fillRect(x, y0, 4, len);
+    }
+  });
+  g.globalCompositeOperation = "source-over";
+  // zasněžené hory
+  for (let x = -60 * S; x < W + 60 * S; x += (70 + r() * 60) * S) {
+    const h = (50 + r() * 70) * S, w = h * (1.1 + r() * 0.5), y = HORIZON + 5 * S;
+    g.fillStyle = "#2a4466"; g.beginPath(); g.moveTo(x - w, y); g.lineTo(x, y - h); g.lineTo(x + w, y); g.fill();
+    g.fillStyle = "#dfe9f5"; g.beginPath();
+    g.moveTo(x - w * 0.28, y - h * 0.72); g.lineTo(x, y - h); g.lineTo(x + w * 0.28, y - h * 0.72);
+    g.lineTo(x + w * 0.1, y - h * 0.66); g.lineTo(x - w * 0.05, y - h * 0.74); g.lineTo(x - w * 0.15, y - h * 0.67); g.fill();
+  }
+  // hustý les
+  for (let i = 0; i < W / (12 * S); i++) {
+    const x = r() * W, y = HORIZON + (14 + r() * 14) * S, h = (30 + r() * 34) * S;
+    g.fillStyle = "#12283f"; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.3, y); g.lineTo(x - h * 0.3, y); g.fill();
+    g.fillStyle = "rgba(230,240,255,0.85)"; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.1, y - h * 0.68); g.lineTo(x - h * 0.1, y - h * 0.68); g.fill();
+  }
+  // sníh
+  gr = g.createLinearGradient(0, HORIZON + 20 * S, 0, H);
+  gr.addColorStop(0, "#e6f0fb"); gr.addColorStop(1, "#b9cde6");
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, H);
+  for (let x = 0; x <= W + 10; x += 10) g.lineTo(x, HORIZON + 30 * S - 8 * S * Math.sin(x * 0.01));
+  g.lineTo(W, H); g.fill();
+  // zamrzlý rybník
+  const pcx = W / 2, pcy = (TOP + BOT) / 2 + 20 * S, prx = (RIGHT - LEFT) * 0.36, pry = (BOT - TOP) * 0.3;
+  gr = g.createLinearGradient(0, pcy - pry, 0, pcy + pry);
+  gr.addColorStop(0, "#cdeefa"); gr.addColorStop(1, "#8cc8e6");
+  g.fillStyle = gr; g.beginPath(); g.ellipse(pcx, pcy, prx, pry, 0, 0, TAU); g.fill();
+  g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 6 * S; g.stroke();
+  g.strokeStyle = "rgba(255,255,255,0.55)"; g.lineWidth = 1.5 * S;
+  for (let i = 0; i < 7; i++) {
+    let x = pcx + (r() - 0.5) * prx * 1.2, y = pcy + (r() - 0.5) * pry * 1.2;
+    g.beginPath(); g.moveTo(x, y);
+    for (let j = 0; j < 4; j++) { x += (r() - 0.5) * 50 * S; y += (r() - 0.5) * 25 * S; g.lineTo(x, y); }
+    g.stroke();
+  }
+  g.strokeStyle = "rgba(255,255,255,0.75)"; g.lineWidth = 4 * S; g.lineCap = "round";
+  [[-0.45, -0.3], [-0.3, -0.45], [0.25, 0.3]].forEach(([fx, fy]) => {
+    g.beginPath(); g.moveTo(pcx + fx * prx, pcy + fy * pry); g.lineTo(pcx + fx * prx + 40 * S, pcy + fy * pry - 12 * S); g.stroke();
+  });
+  // rákosí kolem rybníka
+  for (let i = 0; i < 14; i++) {
+    const a = r() * TAU, x = pcx + Math.cos(a) * prx * 1.04, y = pcy + Math.sin(a) * pry * 1.04;
+    if (y < TOP) continue;
+    for (let j = 0; j < 3; j++) {
+      const sx = x + (j - 1) * 5 * S, h = (24 + r() * 16) * S, lean = (r() - 0.5) * 8 * S;
+      g.strokeStyle = "#8a7a4a"; g.lineWidth = 2 * S;
+      g.beginPath(); g.moveTo(sx, y); g.quadraticCurveTo(sx + lean * 0.5, y - h * 0.5, sx + lean, y - h); g.stroke();
+      if (j === 1) { g.fillStyle = "#6d4626"; g.beginPath(); g.ellipse(sx + lean, y - h + 2 * S, 3 * S, 7 * S, 0, 0, TAU); g.fill(); }
+    }
+  }
+  for (let i = 0; i < W * H / 9000; i++) {
+    const x = r() * W, y = HORIZON + 30 * S + r() * (H - HORIZON);
+    g.fillStyle = r() < 0.5 ? "rgba(255,255,255,0.9)" : "rgba(150,185,230,0.45)";
+    g.fillRect(x, y, 2, 2);
+  }
+  // sněhový val se smrčky – horní hranice hřiště
+  const fy = TOP - 8 * S;
+  for (let x = -10 * S; x < W + 30 * S; x += 34 * S) {
+    g.fillStyle = "#f3f8ff"; g.beginPath(); g.ellipse(x, fy, 24 * S, 13 * S, 0, 0, TAU); g.fill();
+    g.strokeStyle = "rgba(150,180,215,0.6)"; g.lineWidth = 1.5 * S;
+    g.beginPath(); g.ellipse(x, fy, 24 * S, 13 * S, 0, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
+  }
+  for (let x = 40 * S; x < W; x += (120 + r() * 80) * S) {
+    const h = (34 + r() * 14) * S, y = fy - 4 * S;
+    g.fillStyle = "#1f5a3a"; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.32, y); g.lineTo(x - h * 0.32, y); g.fill();
+    g.fillStyle = "#f3f8ff"; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + h * 0.12, y - h * 0.62); g.lineTo(x - h * 0.12, y - h * 0.62); g.fill();
+  }
+}
+
+function buildObstacles() {
+  obstacles = LEVELS[level].obs.map(([type, fx, fy, r]) => ({
+    type, x: LEFT + fx * (RIGHT - LEFT), y: TOP + 20 * S + fy * (BOT - TOP - 20 * S), r: r * S,
+  }));
+  house = obstacles.find(isHouse) || null;
+}
+
+function collideObs(e, er) {
+  let hit = false;
+  for (const o of obstacles) {
+    const dx = e.x - o.x, dy = (e.y - o.y) * OBS_Y, d = Math.hypot(dx, dy), m = o.r + er;
+    if (d < m) {
+      const n = d || 1;
+      e.x += (dx / n) * (m - d); e.y += ((dy / n) * (m - d)) / OBS_Y;
+      hit = true;
+    }
+  }
+  return hit;
+}
+function doorPt() { return { x: house.x, y: house.y + house.r / OBS_Y + 4 * S }; }
+
+function enterHouse() {
+  const dp = doorPt();
+  frog.hidden = true; frog.hideT = HIDE_T;
+  frog.x = dp.x; frog.y = dp.y; frog.vx = frog.vy = frog.kx = frog.ky = 0;
+  snd.door();
+  addText("Schováno!", dp.x, dp.y - 100 * S, 24 * S, "#fff59d");
+}
+
+function leaveHouse(forced) {
+  const dp = doorPt();
+  frog.hidden = false; frog.hideCd = HIDE_CD;
+  frog.x = dp.x; frog.y = dp.y + 16 * S;
+  frog.inv = Math.max(frog.inv, 0.8);
+  snd.door();
+  if (forced) addText(house.type === "igloo" ? "Brr, zima! Ven!" : "Ven z chaloupky!", dp.x, dp.y - 100 * S, 22 * S, "#ffffff");
+}
+
+function inObstacle(x, y, pad) { return obstacles.some((o) => Math.hypot(x - o.x, (y - o.y) * OBS_Y) < o.r + pad); }
+
+function newFlake(anywhere) {
+  return {
+    x: Math.random() * (W || 1000), y: anywhere ? Math.random() * (H || 800) : -10,
+    r: rand(1, 3.6), vy: rand(25, 70), ph: rand(0, TAU), sw: rand(10, 30),
+  };
+}
+
+/* ---------- zvuk (Web Audio) ---------- */
+let AC = null, master, sfx, NB, musicBus = null, musicTO = 0, musicOn = true;
+const mf = (m) => 440 * Math.pow(2, (m - 69) / 12);
+const BEAT = 60 / 150;
+const SONG = [
+  [76,1],[76,1],[76,2],[76,1],[76,1],[76,2],[76,1],[79,1],[72,1.5],[74,.5],[76,4],
+  [77,1],[77,1],[77,1.5],[77,.5],[77,1],[76,1],[76,1],[76,.5],[76,.5],[76,1],[74,1],[74,1],[76,1],[74,2],[79,2],
+  [76,1],[76,1],[76,2],[76,1],[76,1],[76,2],[76,1],[79,1],[72,1.5],[74,.5],[76,4],
+  [77,1],[77,1],[77,1.5],[77,.5],[77,1],[76,1],[76,1],[76,.5],[76,.5],[79,1],[79,1],[77,1],[74,1],[72,4],
+];
+const BASS = [48,48,48,48,53,48,50,43,48,48,48,48,53,48,43,48];
+
+function audio() {
+  if (!AC) {
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (!A) return null;
+    AC = new A();
+    master = AC.createGain(); master.gain.value = 0.8; master.connect(AC.destination);
+    sfx = AC.createGain(); sfx.gain.value = 1; sfx.connect(master);
+    NB = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+    const d = NB.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    if (musicOn) startMusic();
+  }
+  if (AC.state === "suspended") AC.resume();
+  return AC;
+}
+
+function env(g, t, vol, att, dur) {
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + att);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+}
+
+function bell(f, t, dur, vol, dest = sfx) {
+  [[1, 1], [2.76, 0.35], [5.4, 0.15], [8.93, 0.06]].forEach(([m, k]) => {
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = "sine"; o.frequency.value = f * m;
+    env(g, t, vol * k, 0.004, dur / Math.sqrt(m));
+    o.connect(g); g.connect(dest); o.start(t); o.stop(t + dur + 0.05);
+  });
+}
+
+function tone(type, f0, f1, dur, vol, t = AC.currentTime, dest = sfx) {
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  env(g, t, vol, 0.01, dur);
+  o.connect(g); g.connect(dest); o.start(t); o.stop(t + dur + 0.05);
+}
+
+function noise(t, dur, vol, freq, dest = sfx, type = "highpass") {
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = NB; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(dest); s.start(t); s.stop(t + dur + 0.02);
+}
+
+/* Kuňk: měkký dutý tón (jako kuňka), výška vyskočí nahoru a sklouzne dolů,
+   filtr se otevře ("u-á") a zase zavře ("-ňk"), hrdelní vak lehce chvěje. */
+function playCroak(strong) {
+  const t = AC.currentTime, k = (strong ? 0.75 : 1) * rand(0.94, 1.06);
+  const out = AC.createGain(); out.gain.value = strong ? 1.0 : 0.85;
+  const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 6;
+  lp.frequency.setValueAtTime(700 * k, t);
+  lp.frequency.linearRampToValueAtTime(1500 * k, t + 0.05);
+  lp.frequency.exponentialRampToValueAtTime(420 * k, t + 0.3);
+  const env = AC.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(1, t + 0.02);
+  env.gain.setValueAtTime(1, t + 0.09);
+  env.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+  const o1 = AC.createOscillator(), o2 = AC.createOscillator();
+  o1.type = "triangle"; o2.type = "sine";
+  [[o1, 1], [o2, 2]].forEach(([o, m]) => {
+    o.frequency.setValueAtTime(330 * k * m, t);
+    o.frequency.linearRampToValueAtTime(410 * k * m, t + 0.05);
+    o.frequency.exponentialRampToValueAtTime(300 * k * m, t + 0.3);
+  });
+  const g2 = AC.createGain(); g2.gain.value = 0.3;
+  const am = AC.createGain(); am.gain.value = 0.8;
+  const lfo = AC.createOscillator(); lfo.frequency.value = 28;
+  const lg = AC.createGain(); lg.gain.value = 0.2; lfo.connect(lg); lg.connect(am.gain);
+  o1.connect(am); o2.connect(g2); g2.connect(am); am.connect(lp); lp.connect(env); env.connect(out); out.connect(sfx);
+  noise(t, 0.02, 0.22, 1800, sfx, "bandpass");
+  [o1, o2, lfo].forEach((o) => { o.start(t); o.stop(t + 0.36); });
+  if (strong) {
+    const dl = AC.createDelay(1), fb = AC.createGain();
+    dl.delayTime.value = 0.16; fb.gain.value = 0.35;
+    out.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(sfx);
+    setTimeout(() => { fb.disconnect(); dl.disconnect(); }, 2000);
+  }
+}
+
+const snd = {
+  croak(strong) { if (!AC) return; playCroak(strong); },
+  freeze() {
+    if (!AC) return; const t = AC.currentTime;
+    [96, 91, 88, 84, 79].forEach((m, i) => bell(mf(m), t + i * 0.06, 0.9, 0.16));
+    noise(t, 0.6, 0.12, 5000);
+  },
+  power() {
+    if (!AC) return; const t = AC.currentTime;
+    [72, 76, 79, 84, 88, 91].forEach((m, i) => bell(mf(m), t + i * 0.05, 0.7, 0.18));
+    tone("square", 220, 880, 0.35, 0.05, t);
+  },
+  door() { if (!AC) return; const t = AC.currentTime; tone("triangle", 520, 780, 0.1, 0.12, t); tone("triangle", 780, 520, 0.12, 0.1, t + 0.1); },
+  boing() { if (!AC) return; tone("sine", 160, 560, 0.28, 0.2); },
+  thud() { if (!AC) return; const t = AC.currentTime; tone("sine", 130, 45, 0.3, 0.4, t); noise(t, 0.15, 0.25, 600, sfx, "lowpass"); },
+  treeHit() { if (!AC) return; const t = AC.currentTime; bell(mf(pick([84, 86, 88, 91])), t, 0.7, 0.25); noise(t, 0.12, 0.25, 2500); },
+  hurt() { if (!AC) return; tone("square", 420, 110, 0.35, 0.12); },
+  throwIt() { if (!AC) return; tone("triangle", 900, 300, 0.18, 0.12); },
+  pop() { if (!AC) return; tone("sine", 600, 1400, 0.08, 0.15); },
+  wind() { if (!AC) return; tone("sawtooth", 70, 170, 0.65, 0.07); },
+  gift() { if (!AC) return; const t = AC.currentTime; [72, 76, 79, 84].forEach((m, i) => bell(mf(m + 12), t + i * 0.08, 0.6, 0.2)); },
+  win() {
+    if (!AC) return; const t = AC.currentTime;
+    let tt = t;
+    [[76,1],[76,1],[76,2],[76,1],[76,1],[76,2],[76,1],[79,1],[72,1.5],[74,.5],[76,4]].forEach(([m, d]) => {
+      bell(mf(m + 12), tt, 1.2, 0.3); bell(mf(m), tt, 1, 0.15); tt += d * 0.17;
+    });
+  },
+  lose() { if (!AC) return; const t = AC.currentTime; [67, 64, 60, 55].forEach((m, i) => tone("triangle", mf(m), mf(m) * 0.97, 0.45, 0.2, t + i * 0.3)); },
+};
+
+function startMusic() {
+  if (!AC) return;
+  stopMusic();
+  musicBus = AC.createGain(); musicBus.gain.value = 0.15; musicBus.connect(master);
+  scheduleSong(AC.currentTime + 0.15, musicBus);
+}
+function stopMusic() {
+  clearTimeout(musicTO);
+  if (musicBus) {
+    const b = musicBus;
+    b.gain.setTargetAtTime(0, AC.currentTime, 0.05);
+    setTimeout(() => b.disconnect(), 400);
+    musicBus = null;
+  }
+}
+function scheduleSong(t0, bus) {
+  let t = t0;
+  for (const [m, d] of SONG) { bell(mf(m), t, Math.max(0.6, d * BEAT * 1.8), 0.55, bus); t += d * BEAT; }
+  const total = t - t0;
+  BASS.forEach((m, i) => [0, 2].forEach((b) => tone("triangle", mf(m), mf(m), BEAT * 1.6, 0.35, t0 + (i * 4 + b) * BEAT, bus)));
+  for (let i = 0; i < total / (BEAT / 2); i++) noise(t0 + i * BEAT / 2, 0.07, i % 2 ? 0.06 : 0.14, 7000, bus);
+  musicTO = setTimeout(() => { if (musicBus === bus) scheduleSong(t0 + total, bus); }, (t0 + total - AC.currentTime - 1.5) * 1000);
+}
+function toggleMusic() {
+  musicOn = !musicOn;
+  if (musicOn) startMusic(); else stopMusic();
+}
+
+/* ---------- herní logika ---------- */
+function resetActors() {
+  frog = { x: W * 0.24, y: (TOP + BOT) / 2 + 30 * S, vx: 0, vy: 0, kx: 0, ky: 0, face: 1, hop: 0,
+           lives: 3, inv: 0, cd: 0, cdMax: 0.45, croak: 0, blink: 2, superT: 0, hidden: false, hideT: 0, hideCd: 0 };
+  tree = { x: W * 0.76, y: (TOP + BOT) / 2, vx: 0, vy: 0, kx: 0, ky: 0, hp: LEVELS[level].hp, maxHp: LEVELS[level].hp, size: LEVELS[level].size,
+           z: 0, stuck: 0, jumpCd: 1, side: 1, hit: 0, t: 0,
+           face: -1, phase: 1, throwCd: 2.5, mode: "walk", modeT: 4, dx: 0, dy: 0, fallDir: 1, frozenT: 0 };
+}
+
+function startGame(lv) {
+  level = lv; buildScenery(); buildObstacles();
+  resetActors();
+  state = "play"; paused = false; time = 0; endT = 0; shake = 0;
+  parts = []; waves = []; shots = []; gifts = []; giftT = rand(12, 16); heartT = rand(14, 18); banner = null;
+  showBanner(`Level ${lv + 1}: ${LEVELS[lv].name}!`);
+}
+
+function showBanner(txt) { banner = { txt, t: 2.2 }; }
+
+function addText(str, x, y, size, color) {
+  parts.push({ k: "text", str, x, y, vx: 0, vy: -70 * S, life: 1.1, max: 1.1, size, c: color });
+}
+
+function burst(x, y, n, colors, spd, k = "dot", floor = null) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, TAU), s = rand(0.3, 1) * spd * S;
+    const life = rand(0.6, 1.2);
+    parts.push({ k, x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 90 * S, g: 520 * S, life, max: life,
+                 size: rand(2, 5) * S, c: pick(colors), rot: rand(0, TAU), vr: rand(-12, 12), floor });
+  }
+}
+
+function croak() {
+  if (frog.cd > 0 || state === "lose" || frog.hidden) return;
+  const strong = frog.superT > 0, R = croakR();
+  frog.cdMax = strong ? 0.3 : 0.45; frog.cd = frog.cdMax; frog.croak = 0.45;
+  const mx = frog.x + frog.face * 6 * S, my = frog.y - 30 * S;
+  waves.push({ x: frog.x, y: frog.y - 26 * S, t: 0, dur: 0.45, r: R, gold: strong });
+  waves.push({ x: frog.x, y: frog.y - 26 * S, t: -0.1, dur: 0.45, r: R, gold: strong });
+  snd.croak(strong);
+  addText(strong ? "SUPER KUŇK!" : "KUŇK!", mx + frog.face * 30 * S, my - 30 * S, (strong ? 34 : 30) * S, strong ? "#ffe082" : "#c8ffb0");
+  for (let i = 0; i < 2; i++)
+    parts.push({ k: "note", str: pick(["♪", "♫"]), x: mx, y: my, vx: frog.face * rand(40, 120) * S, vy: rand(-120, -60) * S,
+                 life: 0.9, max: 0.9, size: rand(18, 26) * S, c: "#ffffff" });
+  if (state !== "play") return;
+
+  const dx = tree.x - frog.x, dy = tree.y - frog.y;
+  const d = Math.hypot(dx, dy * 1.2) || 1;
+  if (d < R + 25 * S) damageTree(dx / d, (dy * 1.2) / d, strong ? 2 : 1);
+
+  shots = shots.filter((s) => {
+    if (Math.hypot(s.x - frog.x, (s.y - frog.y) * 1.2) < R) {
+      burst(s.x, s.y - 25 * S, 10, [s.c, "#ffffff", "#ffd54f"], 160);
+      snd.pop();
+      return false;
+    }
+    return true;
+  });
+}
+
+function croakR() { return CROAK_R * (frog.superT > 0 ? 1.4 : 1); }
+
+function phaseOf(hp) { const f = hp / tree.maxHp; return f > 0.66 ? 1 : f > 0.33 ? 2 : 3; }
+
+function damageTree(nx, ny, dmg) {
+  const prevVis = Math.ceil(tree.hp / tree.maxHp * ORN.length);
+  tree.hp = Math.max(0, tree.hp - dmg); tree.hit = 0.35;
+  tree.kx = (nx * 460 * S) / tree.size; tree.ky = (ny * 300 * S) / tree.size;
+  if (tree.mode === "wind" || tree.mode === "dash") { tree.mode = "walk"; tree.modeT = rand(2.5, 4); }
+  shake = Math.max(shake, (dmg > 1 ? 10 : 6) * S);
+  snd.treeHit();
+  addText(dmg > 1 ? "−2  AUÁÁ!" : pick(["AU!", "JAU!", "GRRR!", "FUJ!", "AUVAJS!"]), tree.x, tree.y - 200 * S * tree.size, 26 * S, "#ffb3b3");
+  burst(tree.x, tree.y - 90 * S * tree.size, 14, ["#2e7d32", "#43a047", "#1b5e20"], 260, "needle", tree.y + rand(-5, 15) * S);
+  const vis = Math.max(0, Math.ceil(tree.hp / tree.maxHp * ORN.length));
+  for (let i = vis; i < prevVis; i++) {
+    const o = ORN[i];
+    parts.push({ k: "orn", x: tree.x + o[0] * S * tree.size, y: tree.y + o[1] * S * tree.size, vx: rand(-120, 120) * S, vy: rand(-220, -120) * S,
+                 g: 700 * S, life: 2.2, max: 2.2, size: 7 * S, c: o[2], floor: tree.y + rand(0, 20) * S });
+  }
+  if (tree.hp <= 0) { win(); return; }
+  const ph = phaseOf(tree.hp);
+  if (ph !== tree.phase) {
+    tree.phase = ph;
+    showBanner(ph === 2 ? "Stromek se rozzlobil! Hází ozdoby!" : "Stromek zuří! Pozor na výpady!");
+  }
+}
+
+function hurtFrog(nx, ny) {
+  if (frog.inv > 0 || state !== "play" || frog.hidden) return;
+  frog.lives--; frog.inv = 1.6;
+  frog.kx = nx * 520 * S; frog.ky = ny * 380 * S;
+  shake = 12 * S;
+  snd.hurt();
+  addText("AU!", frog.x, frog.y - 80 * S, 28 * S, "#ff8a8a");
+  burst(frog.x, frog.y - 30 * S, 10, ["#ff4d6d", "#ffffff"], 180);
+  if (frog.lives <= 0) {
+    state = "lose"; endT = 0;
+    stopMusic(); snd.lose();
+  }
+}
+
+function win() {
+  state = "win"; endT = 0;
+  tree.fallDir = frog.x < tree.x ? 1 : -1; tree.z = 0;
+  shots = [];
+  burst(tree.x, tree.y - 120 * S, 40, ["#ffd54f", "#e53935", "#1e88e5", "#43a047", "#ffffff"], 380, "conf");
+  stopMusic(); snd.win();
+  const cas = Math.round(time * 10) / 10;
+  if (!bests[level] || cas < bests[level]) bests[level] = cas;
+  Rekordy.uloz(HRA(level), cas, { mensi: true }).then(nactiRekordy);
+}
+
+function update(dt) {
+  gt += dt;
+  for (const f of flakes) {
+    f.y += f.vy * dt; f.ph += dt;
+    if (f.y > H + 10) Object.assign(f, newFlake(false));
+  }
+  if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+  shake = Math.max(0, shake - dt * 40);
+
+  frog.blink -= dt; if (frog.blink < 0) frog.blink = rand(2, 5);
+  frog.croak -= dt; frog.cd -= dt;
+  tree.t += dt * (tree.frozenT > 0 && state === "play" ? 0.25 : 1); tree.hit -= dt;
+  if (state === "play") {
+    frog.superT -= dt; tree.frozenT -= dt;
+    if (frog.superT > 0 && Math.random() < dt * 14)
+      parts.push({ k: "dot", x: frog.x + rand(-30, 30) * S, y: frog.y - rand(10, 70) * S, vx: 0, vy: -50 * S, life: 0.6, max: 0.6, size: rand(1.5, 3) * S, c: pick(["#ffe082", "#fff59d", "#ffffff"]) });
+    if (tree.frozenT > 0 && Math.random() < dt * 10)
+      parts.push({ k: "flake", x: tree.x + rand(-55, 55) * S * tree.size, y: tree.y - rand(20, 190) * S * tree.size, vx: rand(-15, 15) * S, vy: 25 * S, life: 1, max: 1, size: rand(6, 10) * S, c: "#e1f5fe", rot: rand(0, TAU), vr: rand(-2, 2) });
+  }
+
+  if (state === "play") updatePlay(dt);
+  else if (state === "menu") { frog.hop += dt * 5; }
+  else if (state === "win") {
+    endT += dt; frog.hop += dt * 9;
+    if (Math.random() < dt * 12)
+      burst(rand(0, W), -10, 3, ["#ffd54f", "#e53935", "#1e88e5", "#43a047", "#ec407a"], 60, "conf");
+  } else if (state === "lose") { endT += dt; }
+
+  for (const w of waves) w.t += dt;
+  waves = waves.filter((w) => w.t < w.dur);
+
+  for (const p of parts) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.g) p.vy += p.g * dt;
+    if (p.vr) p.rot += p.vr * dt;
+    if (p.k === "text" || p.k === "note") p.vy *= Math.pow(0.15, dt);
+    if (p.k === "conf") { p.vx *= Math.pow(0.4, dt); if (p.vy > 90 * S) p.vy = 90 * S; }
+    if (p.floor != null && p.y > p.floor) { p.y = p.floor; p.vy *= -0.35; p.vx *= 0.6; p.vr *= 0.5; }
+    p.life -= dt;
+  }
+  parts = parts.filter((p) => p.life > 0);
+}
+
+function updatePlay(dt) {
+  time += dt;
+  // --- žabák ---
+  let ix = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+  let iy = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
+  const len = Math.hypot(ix, iy) || 1; ix /= len; iy /= len;
+  frog.hideCd -= dt;
+  if (frog.hidden) {
+    frog.hideT -= dt;
+    if (ix !== 0 || iy > 0 || frog.hideT <= 0) leaveHouse(frog.hideT <= 0);
+    else { ix = 0; iy = 0; }
+  }
+  const sp = 270 * S, k = Math.min(1, dt * 12);
+  frog.vx += (ix * sp - frog.vx) * k;
+  frog.vy += (iy * sp * 0.8 - frog.vy) * k;
+  frog.x += (frog.vx + frog.kx) * dt; frog.y += (frog.vy + frog.ky) * dt;
+  frog.kx *= Math.pow(0.01, dt); frog.ky *= Math.pow(0.01, dt);
+  frog.x = clamp(frog.x, LEFT, RIGHT); frog.y = clamp(frog.y, TOP + 10 * S, BOT);
+  collideObs(frog, 20 * S);
+  if (house && !frog.hidden && frog.hideCd <= 0) {
+    const dp = doorPt();
+    if (Math.hypot(frog.x - dp.x, (frog.y - dp.y) * 1.3) < 22 * S) enterHouse();
+  }
+  if (ix) frog.face = ix > 0 ? 1 : -1;
+  if (Math.hypot(frog.vx, frog.vy) > 40 * S) frog.hop += dt * 15;
+  else { const r = frog.hop % Math.PI; if (r > 0.01) frog.hop += Math.min(dt * 15, Math.PI - r); }
+  frog.inv -= dt;
+
+  // --- stromek ---
+  const t = tree, L = LEVELS[level], sz = t.size;
+  let tx = frog.x, ty = frog.y;
+  if (frog.hidden) {
+    if (!t.wander || Math.hypot(t.x - t.wander.x, t.y - t.wander.y) < 30 * S)
+      t.wander = { x: rand(LEFT + 60 * S, RIGHT - 60 * S), y: rand(TOP + 40 * S, BOT - 20 * S) };
+    tx = t.wander.x; ty = t.wander.y;
+  } else t.wander = null;
+  const dx = tx - t.x, dy = ty - t.y, d = Math.hypot(dx, dy) || 1;
+  t.face = dx > 0 ? 1 : -1;
+  const frac = t.hp / t.maxHp;
+  const frozen = t.frozenT > 0;
+  const spd = (L.speed + (1 - frac) * L.extra) * S * (frozen ? 0.22 : 1) * (frog.hidden ? 0.5 : 1);
+  const er = 30 * S * sz;
+  t.jumpCd -= dt;
+  if (t.mode === "walk") {
+    // směr k žabákovi + obcházení překážek (počítáno v "zemních" souřadnicích)
+    const cx = dx, cy = dy * OBS_Y, cl = Math.hypot(cx, cy) || 1;
+    const ux = cx / cl, uy = cy / cl;
+    let sx = ux, sy = uy, blocker = null;
+    for (const o of obstacles) {
+      const ox = o.x - t.x, oy = (o.y - t.y) * OBS_Y, od = Math.hypot(ox, oy) || 1;
+      const reach = o.r + er + 110 * S;
+      if (od > reach || od > cl + o.r) continue;
+      const ahead = (ox * ux + oy * uy) / od;
+      if (ahead < 0.3) continue;
+      const cross = ox * uy - oy * ux;
+      if (Math.abs(cross) > o.r + er + 10 * S) continue;
+      if (od < o.r + er + 45 * S) blocker = o;
+      const side = Math.abs(cross) < 4 * S ? t.side : cross < 0 ? 1 : -1;
+      t.side = side;
+      const w = (1 - od / reach) * 2.4;
+      sx += (side > 0 ? uy : -uy) * w; sy += (side > 0 ? -ux : ux) * w;
+    }
+    const sl = Math.hypot(sx, sy) || 1; sx /= sl; sy /= sl;
+    const kk = Math.min(1, dt * 3);
+    t.vx += (sx * spd - t.vx) * kk; t.vy += (sy * spd * 0.8 - t.vy) * kk;
+    // přeskok překážky: velký stromek skáče hned, malý jen když se zasekne
+    if (!frozen && blocker && t.jumpCd <= 0 && (L.jumpy || t.stuck > 0.9)) {
+      t.mode = "jump"; t.modeT = 0; t.jumpDur = 0.8;
+      t.dx = dx / d; t.dy = dy / d;
+      t.jumpSpd = Math.max(250 * S, ((blocker.r + er) * 2.2) / t.jumpDur);
+      snd.boing();
+      addText("HOP!", t.x, t.y - 210 * S * sz, 30 * S, "#fff59d");
+    }
+    if (frozen || frog.hidden) { /* zmrzlý nebo zmatený stromek nehází ani nevyráží */ }
+    else if (t.phase === 3 && L.dash) {
+      t.modeT -= dt;
+      if (t.modeT <= 0 && t.mode === "walk") { t.mode = "wind"; t.modeT = 0.75; snd.wind(); addText("!", t.x, t.y - 225 * S * sz, 44 * S, "#ff5252"); }
+    }
+    if (t.phase >= 2 && !frozen && !frog.hidden && t.mode === "walk") {
+      t.throwCd -= dt;
+      if (t.throwCd <= 0) {
+        throwBaubles(t.phase === 3 ? (L.throw3 ? [-0.32, 0, 0.32] : [-0.2, 0.2]) : [0]);
+        t.throwCd = t.phase === 3 ? rand(1.6, 2.2) : rand(2.0, 2.8);
+      }
+    }
+  } else if (t.mode === "jump") {
+    t.modeT += dt;
+    const p = Math.min(1, t.modeT / t.jumpDur);
+    t.z = Math.sin(p * Math.PI) * 95 * S * sz;
+    t.vx = t.dx * t.jumpSpd; t.vy = t.dy * t.jumpSpd * 0.8;
+    if (p >= 1) {
+      t.z = 0; t.mode = "walk"; t.modeT = rand(2.5, 4); t.jumpCd = 1.4; t.stuck = 0;
+      shake = Math.max(shake, 9 * S * sz);
+      snd.thud();
+      for (let i = 0; i < 10; i++)
+        parts.push({ k: "puff", x: t.x + rand(-50, 50) * S * sz, y: t.y + rand(-6, 6) * S, vx: rand(-60, 60) * S, vy: -10 * S, life: 0.7, max: 0.7, size: rand(8, 14) * S, c: "#fff" });
+    }
+  } else if (t.mode === "wind") {
+    t.vx *= Math.pow(0.001, dt); t.vy *= Math.pow(0.001, dt);
+    t.dx = dx / d; t.dy = dy / d;
+    t.modeT -= dt;
+    if (t.modeT <= 0) { t.mode = "dash"; t.modeT = 0.5; }
+  } else if (t.mode === "dash") {
+    t.vx = t.dx * 560 * S; t.vy = t.dy * 560 * S * 0.8;
+    if (Math.random() < dt * 30) parts.push({ k: "puff", x: t.x + rand(-20, 20) * S, y: t.y, vx: 0, vy: -10 * S, life: 0.6, max: 0.6, size: rand(8, 14) * S, c: "#fff" });
+    t.modeT -= dt;
+    if (t.modeT <= 0) { t.mode = "walk"; t.modeT = rand(2.8, 4.5); }
+  }
+  t.x += (t.vx + t.kx) * dt; t.y += (t.vy + t.ky) * dt;
+  t.kx *= Math.pow(0.004, dt); t.ky *= Math.pow(0.004, dt);
+  t.x = clamp(t.x, LEFT + 30 * S, RIGHT - 30 * S); t.y = clamp(t.y, TOP + 20 * S, BOT);
+  const pushed = t.mode !== "jump" && collideObs(t, er);
+  if (pushed && t.mode === "dash") {
+    t.mode = "walk"; t.modeT = rand(2.8, 4.5);
+    shake = Math.max(shake, 8 * S); snd.thud();
+    addText("BUM!", t.x, t.y - 200 * S * sz, 30 * S, "#ffcc80");
+  }
+  t.stuck = pushed && t.mode === "walk" ? t.stuck + dt : Math.max(0, t.stuck - dt * 0.5);
+
+  // srážka se stromkem (ve skoku nad žabákem ne)
+  const cdx = frog.x - t.x, cdy = (frog.y - t.y) * 1.6, cd = Math.hypot(cdx, cdy);
+  if (cd < 58 * S * sz && t.z < 25 * S) hurtFrog(cdx / (cd || 1), (frog.y - t.y) / (cd || 1));
+
+  // ozdoby – střely
+  for (const s of shots) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; s.rot += dt * 8; }
+  shots = shots.filter((s) => {
+    if (s.life <= 0 || s.x < -30 || s.x > W + 30 || s.y < TOP - 20 * S || s.y > H + 20) return false;
+    if (inObstacle(s.x, s.y, 4 * S)) { burst(s.x, s.y - 25 * S, 10, [s.c, "#ffffff"], 160); snd.pop(); return false; }
+    if (Math.hypot(s.x - frog.x, (s.y - frog.y) * 1.3) < 28 * S) {
+      const v = Math.hypot(s.vx, s.vy) || 1;
+      burst(s.x, s.y - 25 * S, 12, [s.c, "#ffffff"], 180);
+      hurtFrog(s.vx / v, s.vy / v);
+      return false;
+    }
+    return true;
+  });
+
+  // dárky (specialita) a srdíčka
+  giftT -= dt;
+  if (giftT <= 0) {
+    giftT = rand(18, 24);
+    if (!gifts.some((g) => g.kind === "gift")) spawnPickup("gift");
+  }
+  heartT -= dt;
+  if (heartT <= 0) {
+    heartT = rand(15, 20);
+    if (frog.lives < 3 && !gifts.some((g) => g.kind === "heart")) spawnPickup("heart");
+  }
+  for (const g of gifts) g.life -= dt;
+  gifts = gifts.filter((g) => {
+    if (g.life <= 0) return false;
+    if (!frog.hidden && Math.hypot(g.x - frog.x, (g.y - frog.y) * 1.3) < 38 * S) {
+      if (g.kind === "heart") {
+        frog.lives = Math.min(5, frog.lives + 1);
+        snd.gift();
+        addText("+1 ♥", g.x, g.y - 50 * S, 28 * S, "#ff8fab");
+        burst(g.x, g.y - 15 * S, 14, ["#ff4d6d", "#ff8fab", "#ffffff"], 200);
+      } else openGift(g);
+      return false;
+    }
+    return true;
+  });
+}
+
+function spawnPickup(kind) {
+  for (let i = 0; i < 20; i++) {
+    const x = rand(LEFT + 40 * S, RIGHT - 40 * S), y = rand(TOP + 40 * S, BOT - 10 * S);
+    if (Math.hypot(x - tree.x, y - tree.y) > 260 * S && !inObstacle(x, y, 34 * S)) {
+      gifts.push({ kind, x, y, life: kind === "gift" ? 8 : 10, c: pick(["#e53935", "#1e88e5", "#8e24aa"]) });
+      return;
+    }
+  }
+}
+
+function openGift(g) {
+  burst(g.x, g.y - 15 * S, 22, ["#ffd54f", g.c, "#ffffff"], 240, "conf");
+  if (Math.random() < 0.5) {
+    tree.frozenT = POWER_T;
+    if (tree.mode === "wind" || tree.mode === "dash") { tree.mode = "walk"; tree.modeT = rand(3, 4.5); }
+    snd.freeze();
+    showBanner("Stromek zamrzl! Je pomalý jako šnek ❄");
+    addText("❄ LED!", g.x, g.y - 50 * S, 30 * S, "#b3e5fc");
+    burst(tree.x, tree.y - 100 * S, 26, ["#e1f5fe", "#81d4fa", "#ffffff"], 260);
+  } else {
+    frog.superT = POWER_T;
+    snd.power();
+    showBanner("SUPER KUŇK! Větší kruh a ubírá 2 životy ★");
+    addText("★ SUPER!", g.x, g.y - 50 * S, 30 * S, "#ffe082");
+  }
+}
+
+function throwBaubles(offsets) {
+  const a = Math.atan2(frog.y - tree.y, frog.x - tree.x);
+  for (const o of offsets) {
+    const c = pick(["#e53935", "#1e88e5", "#fdd835", "#ab47bc", "#ec407a"]);
+    shots.push({ x: tree.x + Math.cos(a + o) * 40 * S * tree.size, y: tree.y + Math.sin(a + o) * 20 * S,
+                 vx: Math.cos(a + o) * 240 * S, vy: Math.sin(a + o) * 240 * S, c, life: 4, rot: 0 });
+  }
+  snd.throwIt();
+}
+
+/* ---------- kreslení – pomocníci ---------- */
+function ell(x, y, rx, ry, fill) {
+  ctx.beginPath(); ctx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, TAU);
+  if (fill) ctx.fillStyle = fill;
+  ctx.fill();
+}
+function circ(x, y, r, fill) { ell(x, y, r, r, fill); }
+
+function text(str, x, y, size, color = "#fff", stroke = "rgba(8,16,45,0.85)", align = "center") {
+  ctx.font = `900 ${size}px ${FONT}`;
+  ctx.textAlign = align; ctx.textBaseline = "middle";
+  if (stroke) { ctx.lineJoin = "round"; ctx.lineWidth = size * 0.2; ctx.strokeStyle = stroke; ctx.strokeText(str, x, y); }
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+
+function heartPath(x, y, s) {
+  ctx.beginPath();
+  ctx.moveTo(x, y + s * 0.35);
+  ctx.bezierCurveTo(x - s * 0.1, y - s * 0.1, x - s * 0.6, y - s * 0.1, x - s * 0.55, y - s * 0.45);
+  ctx.bezierCurveTo(x - s * 0.5, y - s * 0.75, x - s * 0.1, y - s * 0.75, x, y - s * 0.45);
+  ctx.bezierCurveTo(x + s * 0.1, y - s * 0.75, x + s * 0.5, y - s * 0.75, x + s * 0.55, y - s * 0.45);
+  ctx.bezierCurveTo(x + s * 0.6, y - s * 0.1, x + s * 0.1, y - s * 0.1, x, y + s * 0.35);
+  ctx.closePath();
+}
+
+function ball(x, y, r, c) {
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(0.25, c); g.addColorStop(1, shade(c));
+  ctx.fillStyle = "#d4a52c"; ctx.fillRect(x - r * 0.3, y - r * 1.25, r * 0.6, r * 0.45);
+  circ(x, y, r, g);
+}
+function shade(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (v) => Math.round(v * 0.55).toString(16).padStart(2, "0");
+  return "#" + f(n >> 16) + f((n >> 8) & 255) + f(n & 255);
+}
+
+/* ---------- žabák ---------- */
+function drawFrog(f) {
+  const b = Math.abs(Math.sin(f.hop)) * 14 * S;
+  if (f.hidden && state === "play") return;
+  ctx.fillStyle = "rgba(30,50,90,0.22)";
+  ell(f.x, f.y, 30 * S * (1 - b / (40 * S)), 8 * S * (1 - b / (40 * S)));
+  if (state === "play" && f.inv > 0 && Math.floor(f.inv * 14) % 2 === 0) return;
+  if (state === "play" && f.superT > 0) {
+    const gr = 60 * S * (1 + 0.08 * Math.sin(gt * 10));
+    const g0 = ctx.createRadialGradient(f.x, f.y - b - 30 * S, 5 * S, f.x, f.y - b - 30 * S, gr);
+    g0.addColorStop(0, "rgba(255,230,120,0.55)"); g0.addColorStop(1, "rgba(255,230,120,0)");
+    ctx.fillStyle = g0; circ(f.x, f.y - b - 30 * S, gr);
+  }
+
+  ctx.save();
+  ctx.translate(f.x, f.y - b);
+  const st = 1 + (b / (14 * S)) * 0.1;
+  const sad = state === "lose";
+  ctx.scale((S * f.face) / st, S * st * (sad ? 0.85 : 1));
+
+  // zadní nohy
+  ctx.fillStyle = "#3d9a3a"; ell(-24, -11, 13, 10); ell(24, -11, 13, 10);
+  ctx.fillStyle = "#57b84c"; ell(-30, -3, 11, 4.5); ell(30, -3, 11, 4.5);
+  // tělo
+  const g = ctx.createRadialGradient(-8, -38, 4, 0, -26, 38);
+  g.addColorStop(0, "#a3e878"); g.addColorStop(1, "#43a047");
+  ctx.fillStyle = g; ell(0, -26, 32, 25);
+  ell(-15, -46, 13, 13); ell(15, -46, 13, 13);
+  // bříško
+  ctx.fillStyle = "#e2f8bd"; ell(0, -17, 20, 13);
+  // hrdelní vak při kváknutí
+  const k = f.croak > 0 ? Math.sin((1 - f.croak / 0.45) * Math.PI) : 0;
+  if (k > 0) {
+    ctx.fillStyle = "#fde9a9"; ell(5, -21, 13 + 12 * k, 8 + 10 * k);
+    ctx.fillStyle = "rgba(255,255,255,0.7)"; ell(0, -25 - 4 * k, 4 + 3 * k, 2 + 2 * k);
+  }
+  // přední nožky
+  ctx.fillStyle = "#57b84c"; ell(-12, -3, 7, 4); ell(12, -3, 7, 4);
+  // čepice
+  drawHat();
+  // oči
+  const hurt = state === "play" && f.inv > 1.0;
+  const blink = f.blink < 0.12;
+  ctx.lineCap = "round";
+  for (const ex of [-15, 15]) {
+    if (hurt || sad) {
+      circ(ex, -47, 10, "#fff");
+      ctx.strokeStyle = "#1b3d1a"; ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      if (sad) { ctx.arc(ex, -44, 5, 1.15 * Math.PI, 1.85 * Math.PI); }
+      else { const s = ex < 0 ? 1 : -1; ctx.moveTo(ex - 4 * s, -51); ctx.lineTo(ex + 3 * s, -47); ctx.lineTo(ex - 4 * s, -43); }
+      ctx.stroke();
+    } else if (blink) {
+      ctx.strokeStyle = "#1b4d1a"; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(ex, -48, 7, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    } else {
+      circ(ex, -47, 10, "#fff");
+      circ(ex + 2.5, -46, 6.2, "#1a1a1a");
+      circ(ex + 4.6, -49, 2.4, "#fff");
+      circ(ex + 0.8, -43.5, 1.1, "#fff");
+    }
+  }
+  if (sad) { ctx.fillStyle = "#7cc7ff"; ell(-19, -36, 2.5, 4); }
+  // tvářičky
+  ctx.fillStyle = "rgba(255,120,150,0.55)"; ell(-21, -31, 6, 3.8); ell(23, -31, 6, 3.8);
+  // pusa
+  if (k > 0) { ctx.fillStyle = "#8a2b3c"; ell(5, -31, 8, 3 + 4 * k); }
+  else {
+    ctx.strokeStyle = "#2c6b28"; ctx.lineWidth = 2.5; ctx.beginPath();
+    if (sad) ctx.arc(4, -26, 7, 1.2 * Math.PI, 1.8 * Math.PI);
+    else ctx.arc(4, -35, 9, 0.2 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+  }
+  circ(-1, -38, 1.3, "#2c6b28"); circ(7, -38, 1.3, "#2c6b28");
+  ctx.restore();
+}
+
+function drawHat() {
+  ctx.save(); ctx.translate(1, -55); ctx.rotate(-0.18);
+  ctx.fillStyle = "#e53935";
+  ctx.beginPath(); ctx.moveTo(-13, 0);
+  ctx.quadraticCurveTo(-8, -26, 10, -30); ctx.quadraticCurveTo(22, -28, 24, -14);
+  ctx.quadraticCurveTo(14, -20, 13, 0); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#b71c1c"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.roundRect(-16, -4.5, 32, 9, 4.5); ctx.fill();
+  circ(24, -12, 5.5, "#fff");
+  ctx.restore();
+}
+
+/* ---------- zlý stromek ---------- */
+function tier(base, hw, top) {
+  const g = ctx.createLinearGradient(-hw, 0, hw, 0);
+  g.addColorStop(0, "#1e7a3c"); g.addColorStop(0.5, "#35a955"); g.addColorStop(1, "#186330");
+  ctx.fillStyle = g; ctx.strokeStyle = "#114a22"; ctx.lineWidth = 3; ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(0, top); ctx.lineTo(hw, base);
+  const n = 5, step = (2 * hw) / n;
+  for (let i = 0; i < n; i++) ctx.quadraticCurveTo(hw - step * (i + 0.5), base + 10, hw - step * (i + 1), base);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#f4f8ff"; ell(hw - 5, base - 2, 9, 4); ell(-hw + 5, base - 2, 9, 4);
+}
+
+function drawTree(t) {
+  const walking = state === "play" && t.mode !== "wind";
+  const b = state === "win" ? 0 : Math.abs(Math.sin(t.t * (t.mode === "dash" ? 16 : 7))) * (walking || state !== "play" ? 10 : 2) * S;
+  const sz = t.size, zf = 1 - Math.min(0.6, t.z / (220 * S));
+  ctx.fillStyle = "rgba(30,50,90,0.25)";
+  ell(t.x, t.y, 62 * S * sz * (1 - b / (60 * S)) * zf, 14 * S * sz * zf);
+
+  ctx.save();
+  let jx = 0;
+  if (t.hit > 0) jx = rand(-4, 4) * S;
+  if (t.mode === "wind" && state === "play") jx = rand(-3.5, 3.5) * S;
+  ctx.translate(t.x + jx, t.y - b - t.z);
+  if (state === "win") ctx.rotate(Math.min(endT * 2.4, 1.45) * t.fallDir);
+  ctx.scale(S * sz, S * sz);
+  const sq = 1 + Math.sin(t.t * 14) * 0.025;
+  ctx.scale(1 / sq, sq);
+  const frozen = t.frozenT > 0 && state === "play";
+  if (t.hit > 0) ctx.filter = "brightness(2.3)";
+  else if (frozen) ctx.filter = "hue-rotate(55deg) saturate(0.55) brightness(1.35)";
+
+  // ruce-větve
+  const wv = Math.sin(t.t * 6) * 10;
+  ctx.strokeStyle = "#6b3e1e"; ctx.lineWidth = 6; ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-40, -72); ctx.lineTo(-74, -94 + wv); ctx.moveTo(-60, -85 + wv * 0.6); ctx.lineTo(-64, -104 + wv);
+  ctx.moveTo(40, -72); ctx.lineTo(74, -94 - wv); ctx.moveTo(60, -85 - wv * 0.6); ctx.lineTo(64, -104 - wv);
+  ctx.stroke();
+  // nohy
+  const lift = Math.sin(t.t * 7) > 0 ? 5 : 0;
+  ctx.fillStyle = "#5a3318"; ell(-15, -4 - lift, 13, 6); ell(15, -4 - (5 - lift), 13, 6);
+  // kmen
+  ctx.fillStyle = "#7b4a26"; ctx.fillRect(-12, -38, 24, 34);
+  // patra
+  tier(-28, 64, -112); tier(-78, 52, -152); tier(-122, 38, -190);
+  // řetězy
+  ctx.strokeStyle = "#f6c945"; ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.moveTo(-54, -50); ctx.quadraticCurveTo(0, -30, 52, -58); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-34, -128); ctx.quadraticCurveTo(0, -112, 34, -130); ctx.stroke();
+  // světýlka
+  const cols = ["#ff5252", "#ffeb3b", "#40c4ff", "#69f0ae"];
+  for (let i = 0; i < 6; i++) {
+    const u = (i + 0.5) / 6;
+    const x = (1 - u) * (1 - u) * -54 + 2 * u * (1 - u) * 0 + u * u * 52;
+    const y = (1 - u) * (1 - u) * -50 + 2 * u * (1 - u) * -30 + u * u * -58;
+    const on = (Math.floor(gt * 3) + i) % 2 === 0;
+    ctx.fillStyle = on ? cols[i % 4] : "rgba(255,255,255,0.35)";
+    if (on) { ctx.shadowColor = cols[i % 4]; ctx.shadowBlur = 10; }
+    circ(x, y + 3, 3);
+    ctx.shadowBlur = 0;
+  }
+  // ozdoby
+  const vis = Math.ceil((t.hp / t.maxHp) * ORN.length);
+  for (let i = 0; i < vis; i++) ball(ORN[i][0], ORN[i][1], 7, ORN[i][2]);
+
+  // obličej
+  const fy = -92;
+  const knocked = t.hit > 0 || state === "win";
+  ctx.lineCap = "round";
+  if (knocked) {
+    ctx.strokeStyle = "#0d2e15"; ctx.lineWidth = 3.5;
+    for (const ex of [-16, 16]) {
+      ctx.beginPath(); ctx.moveTo(ex - 6, fy - 6); ctx.lineTo(ex + 6, fy + 6); ctx.moveTo(ex + 6, fy - 6); ctx.lineTo(ex - 6, fy + 6); ctx.stroke();
+    }
+    ctx.fillStyle = "#3b0d0d"; ell(0, -66, 7, 8);
+  } else {
+    const mad = t.phase === 3 || t.mode !== "walk";
+    ell(-16, fy, 10, 8, "#fff"); ell(16, fy, 10, 8, "#fff");
+    const lx = state === "play" ? t.face * 3 : 0;
+    const pc = mad ? "#d50000" : "#1a1a1a";
+    if (mad) { ctx.shadowColor = "#ff1744"; ctx.shadowBlur = 8; }
+    circ(-16 + lx, fy + 1, 4.6, pc); circ(16 + lx, fy + 1, 4.6, pc);
+    ctx.shadowBlur = 0;
+    circ(-14.5 + lx, fy - 1, 1.4, "#fff"); circ(17.5 + lx, fy - 1, 1.4, "#fff");
+    // obočí
+    ctx.strokeStyle = "#0b2a14"; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(-29, fy - 15); ctx.lineTo(-6, fy - 7); ctx.moveTo(6, fy - 7); ctx.lineTo(29, fy - 15); ctx.stroke();
+    // zamračená pusa se zuby
+    ctx.fillStyle = "#3b0d0d";
+    ctx.beginPath(); ctx.moveTo(-18, -60); ctx.quadraticCurveTo(0, -82, 18, -60); ctx.quadraticCurveTo(0, -70, -18, -60); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.moveTo(-11, -67.8); ctx.lineTo(-5, -69.6); ctx.lineTo(-8, -64.5);
+    ctx.moveTo(11, -67.8); ctx.lineTo(5, -69.6); ctx.lineTo(8, -64.5);
+    ctx.fill();
+  }
+
+  // rampouchy, když je zmrzlý
+  if (frozen) {
+    ctx.filter = "none";
+    ctx.fillStyle = "rgba(225,245,255,0.95)"; ctx.strokeStyle = "rgba(120,190,230,0.9)"; ctx.lineWidth = 1;
+    [[-28, 64], [-78, 52], [-122, 38]].forEach(([base, hw]) => {
+      for (let i = 0; i < 5; i++) {
+        const x = -hw + ((i + 0.5) * 2 * hw) / 5, l = 9 + ((i * 7 + hw) % 6);
+        ctx.beginPath(); ctx.moveTo(x - 4, base + 6); ctx.lineTo(x + 4, base + 6); ctx.lineTo(x, base + 6 + l); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    });
+    ctx.fillStyle = "rgba(180,225,255,0.18)"; ell(0, -100, 80, 105);
+  }
+
+  // hvězda
+  ctx.save(); ctx.translate(0, -194); ctx.rotate(Math.sin(t.t * 2) * 0.15);
+  ctx.shadowColor = "#ffeb3b"; ctx.shadowBlur = 22; ctx.fillStyle = "#ffd54f";
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? 7 : 17, a = -Math.PI / 2 + (i * Math.PI) / 5;
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.restore();
+  if (frog.hidden && state === "play")
+    text("?", t.x + Math.sin(gt * 3) * 6 * S, t.y - 215 * S * t.size - t.z, 34 * S, "#ffffff");
+}
+
+function drawShot(s) {
+  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(s.x, s.y, 10 * S, 4 * S);
+  ctx.save(); ctx.translate(s.x, s.y - 25 * S); ctx.rotate(Math.sin(s.rot) * 0.5);
+  ball(0, 0, 10 * S, s.c);
+  ctx.restore();
+}
+
+function drawGift(g) {
+  if (g.life < 3 && Math.floor(g.life * 8) % 2 === 0) return;
+  const bob = Math.abs(Math.sin(gt * 4)) * 6 * S, s = 15 * S;
+  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(g.x, g.y, 20 * S, 6 * S);
+  const x = g.x, y = g.y - bob;
+  if (g.kind === "heart") {
+    ctx.shadowColor = "#ff4d6d"; ctx.shadowBlur = 16 * S;
+    heartPath(x, y - 24 * S, 36 * S); ctx.fillStyle = "#ff4d6d"; ctx.fill();
+    ctx.shadowBlur = 0; ctx.lineWidth = 2.5 * S; ctx.strokeStyle = "#8a1430"; ctx.stroke();
+    return;
+  }
+  // otazník – nevíš, co v dárku je
+  text("?", x, y - s * 3.2, 18 * S, "#fff59d");
+  ctx.fillStyle = g.c; ctx.fillRect(x - s, y - s * 2, s * 2, s * 2);
+  ctx.fillStyle = shade(g.c); ctx.fillRect(x - s * 1.12, y - s * 2.15, s * 2.24, s * 0.55);
+  ctx.fillStyle = "#ffd54f";
+  ctx.fillRect(x - s * 0.18, y - s * 2.15, s * 0.36, s * 2.15);
+  ctx.fillRect(x - s, y - s * 1.2, s * 2, s * 0.3);
+  ell(x - s * 0.4, y - s * 2.35, s * 0.45, s * 0.25); ell(x + s * 0.4, y - s * 2.35, s * 0.45, s * 0.25);
+}
+
+/* ---------- překážky ---------- */
+function box(x, bottom, w, h, c) {
+  ctx.fillStyle = c; ctx.fillRect(x - w / 2, bottom - h, w, h);
+  ctx.fillStyle = "#ffd54f"; ctx.fillRect(x - w * 0.09, bottom - h, w * 0.18, h); ctx.fillRect(x - w / 2, bottom - h * 0.6, w, h * 0.16);
+  ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.roundRect(x - w / 2 - 1, bottom - h - 3, w + 2, 5, 2.5); ctx.fill();
+}
+
+function drawObstacle(o) {
+  const k = o.r / (24 * S);
+  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(o.x, o.y, o.r * 1.15, o.r * 0.42);
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(S * k, S * k);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (o.type === "snowman") {
+    ctx.strokeStyle = "#6b3e1e"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-14, -56); ctx.lineTo(-32, -70); ctx.moveTo(-26, -65); ctx.lineTo(-30, -74);
+    ctx.moveTo(14, -56); ctx.lineTo(32, -68); ctx.stroke();
+    ctx.strokeStyle = "#c5d6ea"; ctx.lineWidth = 2;
+    [[0, -20, 24], [0, -54, 17], [0, -80, 12]].forEach(([x, y, r]) => { circ(x, y, r, "#fbfdff"); ctx.stroke(); });
+    circ(0, -50, 2, "#333"); circ(0, -59, 2, "#333"); circ(0, -26, 2.2, "#333");
+    circ(-4, -83, 1.8, "#222"); circ(4, -83, 1.8, "#222");
+    ctx.fillStyle = "#ff8f00"; ctx.beginPath(); ctx.moveTo(0, -80); ctx.lineTo(13, -77); ctx.lineTo(0, -75.5); ctx.fill();
+    ctx.strokeStyle = "#333"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, -78, 5, 0.25 * Math.PI, 0.75 * Math.PI); ctx.stroke();
+    ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.roundRect(-13, -70, 26, 6, 3); ctx.fill(); ctx.fillRect(5, -68, 6, 14);
+    ctx.fillStyle = "#222"; ctx.fillRect(-12, -92, 24, 4); ctx.fillRect(-8, -108, 16, 17);
+    ctx.fillStyle = "#c62828"; ctx.fillRect(-8, -96, 16, 3);
+  } else if (o.type === "stump") {
+    ctx.fillStyle = "#7b4a26"; ctx.fillRect(-20, -26, 40, 26); ell(0, 0, 20, 7);
+    ctx.fillStyle = "#5d3519"; ctx.fillRect(-8, -24, 3, 20); ctx.fillRect(9, -22, 3, 18);
+    ell(0, -26, 20, 7, "#c58b5a");
+    ctx.strokeStyle = "#9c6a3e"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(0, -26, 12, 4, 0, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, -26, 5, 1.8, 0, 0, TAU); ctx.stroke();
+    ell(-5, -28, 13, 4.5, "#ffffff");
+  } else if (o.type === "rock") {
+    ctx.fillStyle = "#7d8a9c";
+    ctx.beginPath(); ctx.moveTo(-26, 0); ctx.quadraticCurveTo(-30, -22, -12, -30); ctx.quadraticCurveTo(4, -40, 18, -28);
+    ctx.quadraticCurveTo(30, -18, 26, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#5f6b7c";
+    ctx.beginPath(); ctx.moveTo(8, 0); ctx.quadraticCurveTo(24, -10, 20, -26); ctx.quadraticCurveTo(30, -16, 26, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.moveTo(-22, -20); ctx.quadraticCurveTo(-12, -34, 4, -37); ctx.quadraticCurveTo(16, -35, 21, -26);
+    ctx.quadraticCurveTo(8, -23, -2, -27); ctx.quadraticCurveTo(-12, -19, -22, -20); ctx.fill();
+  } else if (o.type === "gifts") {
+    box(-11, 0, 24, 22, "#e53935"); box(13, 0, 20, 17, "#1e88e5"); box(0, -22, 18, 15, "#8e24aa");
+    ell(-4, -40, 4, 2.5, "#ffd54f"); ell(4, -40, 4, 2.5, "#ffd54f");
+  } else if (o.type === "ice") {
+    ctx.fillStyle = "rgba(160,220,248,0.92)"; ctx.beginPath(); ctx.roundRect(-24, -38, 48, 38, 6); ctx.fill();
+    ctx.strokeStyle = "#e6f8ff"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "rgba(225,247,255,0.97)"; ctx.beginPath(); ctx.roundRect(-24, -46, 48, 12, 6); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-16, -30); ctx.lineTo(-8, -10); ctx.moveTo(-6, -32); ctx.lineTo(-2, -22); ctx.stroke();
+    ctx.strokeStyle = "rgba(90,160,200,0.6)"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(8, -34); ctx.lineTo(12, -24); ctx.lineTo(9, -16); ctx.moveTo(12, -24); ctx.lineTo(18, -20); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function peekEyes(y) {
+  const blink = frog.blink < 0.12;
+  for (const ex of [-4.5, 4.5]) {
+    if (blink) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ex - 2.5, y); ctx.lineTo(ex + 2.5, y); ctx.stroke(); }
+    else { circ(ex, y, 3.2, "#ffffff"); circ(ex + 0.8, y + 0.3, 1.8, "#111"); }
+  }
+}
+
+function drawHouse(o) {
+  const k = o.r / (40 * S), oy = o.y + o.r * 0.45, inside = frog.hidden && state === "play";
+  ctx.fillStyle = "rgba(30,50,90,0.22)"; ell(o.x, oy - o.r * 0.05, o.r * 1.15, o.r * 0.32);
+  ctx.save(); ctx.translate(o.x, oy); ctx.scale(S * k, S * k);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  let top;
+  if (o.type === "ginger") {
+    top = -90;
+    ctx.fillStyle = "#9c5a2a"; ctx.fillRect(16, -82, 10, 18); ell(21, -82, 7, 3, "#ffffff");
+    ctx.fillStyle = "#b8743c"; ctx.fillRect(-34, -46, 68, 46);
+    ctx.fillStyle = "#ffffff";
+    for (let x = -34; x < 34; x += 8.5) circ(x + 4.25, 0, 4.2);
+    ctx.fillStyle = "#ffd36b"; ctx.fillRect(-28, -38, 14, 12);
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.2; ctx.strokeRect(-28, -38, 14, 12);
+    ctx.beginPath(); ctx.moveTo(-21, -38); ctx.lineTo(-21, -26); ctx.moveTo(-28, -32); ctx.lineTo(-14, -32); ctx.stroke();
+    ctx.fillStyle = inside ? "#2a1608" : "#7a4a22";
+    ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-10, -22); ctx.arc(0, -22, 10, Math.PI, 0); ctx.lineTo(10, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.5; ctx.stroke();
+    if (inside) peekEyes(-16); else circ(5, -12, 1.8, "#ffd54f");
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(19, 0); ctx.lineTo(19, -26); ctx.arc(23, -26, 4, Math.PI, 0);
+    ctx.strokeStyle = "#ffffff"; ctx.stroke();
+    ctx.setLineDash([3, 3]); ctx.strokeStyle = "#e53935"; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#8a4f22"; ctx.beginPath(); ctx.moveTo(-45, -42); ctx.lineTo(0, -85); ctx.lineTo(45, -42); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(-45, -42); ctx.lineTo(0, -85); ctx.lineTo(45, -42); ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    for (let i = 1; i < 6; i++) { circ(-45 + i * 7.5, -42 - i * 7.2 + 4, 2); circ(45 - i * 7.5, -42 - i * 7.2 + 4, 2); }
+    [[-18, -54, "#e53935"], [0, -68, "#43a047"], [17, -54, "#1e88e5"], [-6, -52, "#fdd835"], [8, -60, "#ec407a"]].forEach(([x, y, c]) => circ(x, y, 3.6, c));
+  } else {
+    top = -60;
+    const g = ctx.createLinearGradient(0, -52, 0, 0);
+    g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#cfe0f3");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, 42, 52, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#a9c3de"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.lineWidth = 1.5;
+    [-13, -26, -38].forEach((y, row) => {
+      const w = 42 * Math.sqrt(1 - (y / 52) ** 2);
+      ctx.beginPath(); ctx.moveTo(-w, y); ctx.quadraticCurveTo(0, y - 3, w, y); ctx.stroke();
+      const yb = row === 0 ? 0 : [-13, -26][row - 1];
+      for (let x = -w + ((row % 2) * 9) + 6; x < w - 4; x += 18) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, yb); ctx.stroke(); }
+    });
+    ctx.fillStyle = "#eef5fd"; ctx.beginPath(); ctx.ellipse(0, 4, 16, 22, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#a9c3de"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#1c2b44"; ctx.beginPath(); ctx.ellipse(0, 4, 10, 15, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    if (inside) peekEyes(-5);
+  }
+  ctx.restore();
+  // čas ve schovce / zavřeno
+  const by = oy + top * S * k - 12 * S;
+  if (inside) {
+    const bw = 54 * S;
+    ctx.fillStyle = "rgba(8,16,45,0.7)"; ctx.beginPath(); ctx.roundRect(o.x - bw / 2, by, bw, 8 * S, 4 * S); ctx.fill();
+    ctx.fillStyle = "#fff59d"; ctx.beginPath(); ctx.roundRect(o.x - bw / 2, by, bw * clamp(frog.hideT / HIDE_T, 0, 1), 8 * S, 4 * S); ctx.fill();
+  } else if (state === "play" && frog.hideCd > 0) {
+    text(`zavřeno ${Math.ceil(frog.hideCd)}`, o.x, by, 14 * S, "#ffcdd2", "rgba(8,16,45,0.85)");
+  }
+}
+
+/* ---------- hlavní vykreslení ---------- */
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.save();
+  if (shake > 0) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+  ctx.drawImage(bg, 0, 0, W, H);
+
+  for (const s of stars) {
+    ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(gt * 1.5 + s.ph));
+    ctx.fillStyle = "#fff"; ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+
+  // dosah kváknutí
+  if (state === "play" && !frog.hidden) {
+    const R = croakR(), sup = frog.superT > 0;
+    const near = Math.hypot(tree.x - frog.x, (tree.y - frog.y) * 1.2) < R + 25 * S;
+    ctx.save();
+    ctx.setLineDash([12 * S, 10 * S]); ctx.lineWidth = 3 * S;
+    ctx.strokeStyle = near ? (sup ? "rgba(240,190,40,0.85)" : "rgba(90,210,110,0.75)") : (sup ? "rgba(240,190,40,0.45)" : "rgba(110,140,190,0.35)");
+    ctx.fillStyle = near ? (sup ? "rgba(255,220,100,0.15)" : "rgba(120,230,140,0.12)") : "rgba(255,255,255,0)";
+    ctx.beginPath(); ctx.ellipse(frog.x, frog.y, R, R / 1.2, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // objekty seřazené podle hloubky
+  const objs = [];
+  for (const o of obstacles) objs.push([o.y + (isHouse(o) ? o.r * 0.45 : 0), () => (isHouse(o) ? drawHouse(o) : drawObstacle(o))]);
+  for (const g of gifts) objs.push([g.y, () => drawGift(g)]);
+  for (const s of shots) objs.push([s.y, () => drawShot(s)]);
+  objs.push([frog.y, () => drawFrog(frog)]);
+  objs.push([tree.y, () => drawTree(tree)]);
+  objs.sort((a, b) => a[0] - b[0]);
+  for (const o of objs) o[1]();
+
+  // zvukové vlny
+  for (const w of waves) {
+    if (w.t < 0) continue;
+    const p = w.t / w.dur, e = 1 - Math.pow(1 - p, 3);
+    const r = 20 * S + (w.r - 20 * S) * e;
+    ctx.strokeStyle = w.gold ? `rgba(255,220,100,${(1 - p) * 0.95})` : `rgba(190,255,200,${(1 - p) * 0.9})`;
+    ctx.lineWidth = (9 - 6 * p) * S;
+    ctx.beginPath(); ctx.ellipse(w.x, w.y, r, r / 1.2, 0, 0, TAU); ctx.stroke();
+  }
+
+  // částice
+  for (const p of parts) {
+    const a = clamp((p.life / p.max) * 1.6, 0, 1);
+    ctx.globalAlpha = a;
+    if (p.k === "dot") circ(p.x, p.y, p.size, p.c);
+    else if (p.k === "needle") {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.strokeStyle = p.c; ctx.lineWidth = 2.5 * S; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(-5 * S, 0); ctx.lineTo(5 * S, 0); ctx.stroke(); ctx.restore();
+    } else if (p.k === "conf") {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.fillStyle = p.c; ctx.fillRect(-3 * S, -5 * S, 6 * S, 10 * S); ctx.restore();
+    } else if (p.k === "flake") {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.strokeStyle = p.c; ctx.lineWidth = 1.6 * S; ctx.beginPath();
+      for (let i = 0; i < 3; i++) { const a = (i * Math.PI) / 3; ctx.moveTo(-Math.cos(a) * p.size, -Math.sin(a) * p.size); ctx.lineTo(Math.cos(a) * p.size, Math.sin(a) * p.size); }
+      ctx.stroke(); ctx.restore();
+    } else if (p.k === "orn") ball(p.x, p.y, p.size, p.c);
+    else if (p.k === "puff") { ctx.globalAlpha = a * 0.8; circ(p.x, p.y, p.size * (1 + (1 - p.life / p.max) * 1.5), "#ffffff"); }
+    else if (p.k === "text") {
+      const age = p.max - p.life, sc = age < 0.12 ? 0.5 + (age / 0.12) * 0.7 : 1.2 - Math.min(0.2, (age - 0.12) * 0.8);
+      text(p.str, p.x, p.y, p.size * sc, p.c);
+    } else if (p.k === "note") text(p.str, p.x, p.y, p.size, p.c, "rgba(20,60,30,0.6)");
+  }
+  ctx.globalAlpha = 1;
+
+  // sníh
+  ctx.fillStyle = "#ffffff";
+  for (const f of flakes) {
+    ctx.globalAlpha = 0.5 + f.r / 8;
+    circ(f.x + Math.sin(f.ph) * f.sw * 0.3, f.y, f.r);
+  }
+  ctx.globalAlpha = 1;
+
+  drawGarland();
+  ctx.restore();
+
+  if (state === "play" || state === "win" || state === "lose") drawHUD();
+  if (banner && state === "play") {
+    const a = clamp(banner.t * 2, 0, 1), age = 2.2 - banner.t;
+    ctx.globalAlpha = a;
+    text(banner.txt, W / 2, H * 0.27, (30 + Math.max(0, 10 - age * 40)) * S, "#ffe082", "rgba(120,10,20,0.85)");
+    ctx.globalAlpha = 1;
+  }
+  if (state === "menu") drawMenu();
+  if (state === "win" && endT > 1.1) drawEnd(true);
+  if (state === "lose" && endT > 0.8) drawEnd(false);
+  if (paused) { ctx.fillStyle = "rgba(5,10,30,0.5)"; ctx.fillRect(0, 0, W, H); text("PAUZA", W / 2, H / 2, 60 * S, "#fff"); text("P – pokračovat", W / 2, H / 2 + 55 * S, 22 * S, "#cfe0ff"); }
+}
+
+function drawGarland() {
+  const seg = 230 * S, cols = ["#ff5252", "#ffeb3b", "#40c4ff", "#69f0ae", "#ff80ab"];
+  ctx.strokeStyle = "#1f3a26"; ctx.lineWidth = 2.5 * S;
+  let idx = 0;
+  for (let x0 = -seg * 0.3; x0 < W; x0 += seg) {
+    const x1 = x0 + seg, cy = 52 * S;
+    ctx.beginPath(); ctx.moveTo(x0, 0); ctx.quadraticCurveTo(x0 + seg / 2, cy, x1, 0); ctx.stroke();
+    for (let i = 1; i <= 5; i++) {
+      const u = i / 6, x = x0 + seg * u, y = 2 * u * (1 - u) * cy;
+      const c = cols[idx % cols.length];
+      const on = (Math.floor(gt * 2.5) + idx) % 3 !== 0;
+      ctx.fillStyle = on ? c : "rgba(255,255,255,0.25)";
+      if (on) { ctx.shadowColor = c; ctx.shadowBlur = 14 * S; }
+      ell(x, y + 7 * S, 4.5 * S, 7 * S);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#555"; ctx.fillRect(x - 2.5 * S, y - 1 * S, 5 * S, 4 * S);
+      idx++;
+    }
+  }
+}
+
+function drawHUD() {
+  const y = 72 * S;
+  // srdíčka
+  for (let i = 0; i < Math.max(3, frog.lives); i++) {
+    heartPath(28 * S + i * 38 * S, y, 34 * S);
+    ctx.fillStyle = i < frog.lives ? "#ff4d6d" : "rgba(255,255,255,0.18)"; ctx.fill();
+    ctx.lineWidth = 2.5 * S; ctx.strokeStyle = "rgba(8,16,45,0.8)"; ctx.stroke();
+  }
+  // život stromku
+  const bw = Math.min(380 * S, W * 0.42), bh = 20 * S, bx = (W - bw) / 2, by = y - 2 * S;
+  text(`LEVEL ${level + 1} · ${LEVELS[level].name.toUpperCase()}`, W / 2, by - 18 * S, 17 * S, "#d6ffd9");
+  ctx.fillStyle = "rgba(8,16,45,0.7)"; ctx.beginPath(); ctx.roundRect(bx - 3 * S, by - 3 * S, bw + 6 * S, bh + 6 * S, 12 * S); ctx.fill();
+  const frac = Math.max(0, tree.hp) / tree.maxHp;
+  if (frac > 0) {
+    const g = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+    g.addColorStop(0, "#d32f2f"); g.addColorStop(0.5, "#fbc02d"); g.addColorStop(1, "#43a047");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(bx, by, bw * frac, bh, 9 * S); ctx.fill();
+  }
+  ctx.strokeStyle = "rgba(8,16,45,0.5)"; ctx.lineWidth = 1.5 * S;
+  for (let i = 1; i < tree.maxHp; i++) { const x = bx + (bw * i) / tree.maxHp; ctx.beginPath(); ctx.moveTo(x, by + 3 * S); ctx.lineTo(x, by + bh - 3 * S); ctx.stroke(); }
+  // čas
+  text(`${time.toFixed(1)} s`, W - 24 * S, y, 22 * S, "#ffffff", "rgba(8,16,45,0.85)", "right");
+  if (bests[level]) text(`rekord ${bests[level].toFixed(1)} s`, W - 24 * S, y + 26 * S, 14 * S, "#cfe0ff", "rgba(8,16,45,0.85)", "right");
+  // tlačítko kváknutí
+  const cx = 52 * S, cy = H - 52 * S, r = 30 * S;
+  const ready = 1 - clamp(frog.cd / frog.cdMax, 0, 1), sup = frog.superT > 0 && state === "play";
+  ctx.fillStyle = "rgba(8,16,45,0.6)"; circ(cx, cy, r + 4 * S);
+  ctx.fillStyle = sup ? (ready >= 1 ? "#ffca28" : "#8d6e1f") : ready >= 1 ? "#66bb6a" : "#3d6b45";
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * ready); ctx.closePath(); ctx.fill();
+  text("R", cx, cy + 1 * S, 28 * S, "#fff");
+  text(sup ? "SUPER KUŇK" : "KUŇK", cx + r + 12 * S, cy, 18 * S, sup ? "#ffe082" : "#d6ffd9", "rgba(8,16,45,0.85)", "left");
+  // aktivní speciality
+  const pw = [];
+  if (sup) pw.push(["★ Super kuňk", frog.superT, "#ffca28"]);
+  if (tree.frozenT > 0 && state === "play") pw.push(["❄ Stromek zmrzlý", tree.frozenT, "#81d4fa"]);
+  pw.forEach(([label, tl, c], i) => {
+    const yy = cy - r - 30 * S - i * 34 * S, bw2 = 150 * S;
+    text(label, 22 * S, yy - 10 * S, 15 * S, c, "rgba(8,16,45,0.85)", "left");
+    ctx.fillStyle = "rgba(8,16,45,0.6)"; ctx.beginPath(); ctx.roundRect(22 * S, yy + 2 * S, bw2, 8 * S, 4 * S); ctx.fill();
+    ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(22 * S, yy + 2 * S, bw2 * clamp(tl / POWER_T, 0, 1), 8 * S, 4 * S); ctx.fill();
+  });
+  text(`M – hudba ${musicOn ? "zap" : "vyp"}  ·  P – pauza`, W - 20 * S, H - 22 * S, 13 * S, "rgba(230,240,255,0.85)", "rgba(8,16,45,0.7)", "right");
+}
+
+function panel(w, h, cy = H / 2) {
+  const x = (W - w) / 2, y = cy - h / 2;
+  ctx.fillStyle = "rgba(10,22,58,0.86)";
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 22 * S); ctx.fill();
+  ctx.strokeStyle = "#f6c945"; ctx.lineWidth = 3 * S; ctx.stroke();
+  ctx.setLineDash([4 * S, 8 * S]); ctx.strokeStyle = "#e53935"; ctx.lineWidth = 2 * S;
+  ctx.beginPath(); ctx.roundRect(x + 8 * S, y + 8 * S, w - 16 * S, h - 16 * S, 16 * S); ctx.stroke();
+  ctx.setLineDash([]);
+  return { x, y };
+}
+
+function drawMenu() {
+  const w = Math.min(600 * S, W - 30), h = 462 * S, cy = H * 0.5;
+  const { y } = panel(w, h, cy);
+  text("ŽABÁK vs. STROMEK", W / 2, y + 58 * S, 46 * S, "#ffe082", "rgba(140,15,25,0.95)");
+  text("vánoční kvákaná", W / 2, y + 102 * S, 22 * S, "#d6ffd9", null);
+  const lines = [
+    "Šipky nebo W A S D – skákej sem a tam",
+    "R – KUŇKNI! Stromek v kruhu přijde o život",
+    "Level 1: malý stromek  ·  Level 2: VELKÝ stromek",
+    "Schovej se za překážky – ozdoby se o ně rozbijí",
+    "Dárek = SUPER KUŇK, nebo stromek ZAMRZNE",
+    "Srdíčko ti vrátí život",
+    "Domeček: vlez do dveří a schovej se (max 4 s)",
+  ];
+  lines.forEach((l, i) => text(l, W / 2, y + 152 * S + i * 32 * S, 19 * S, "#ffffff", null));
+  if (Math.floor(gt * 2) % 2 === 0) text("Stiskni MEZERNÍK", W / 2, y + h - 48 * S, 28 * S, "#ffffff", "rgba(20,90,40,0.9)");
+  text("M – hudba  ·  P – pauza  ·  1 / 2 – vybrat level", W / 2, y + h - 16 * S, 13 * S, "rgba(220,230,255,0.7)", null);
+}
+
+function drawEnd(won) {
+  const w = Math.min(600 * S, W - 30), h = 270 * S;
+  const { y } = panel(w, h, H * 0.48);
+  const b = bests[level], last = level === LEVELS.length - 1;
+  if (won) {
+    text(last ? "HURÁ, VYHRÁL JSI!" : `LEVEL ${level + 1} HOTOVÝ!`, W / 2, y + 60 * S, 44 * S, "#ffe082", "rgba(140,15,25,0.95)");
+    text(last ? "Velký stromek je poražen. Veselé Vánoce!" : "Malý stromek je poražen. Teď přijde VELKÝ stromek!", W / 2, y + 112 * S, 21 * S, "#d6ffd9", null);
+    text(`Čas: ${time.toFixed(1)} s${b === Math.round(time * 10) / 10 ? "  – nový rekord!" : `  (rekord ${b.toFixed(1)} s)`}`, W / 2, y + 150 * S, 20 * S, "#ffffff", null);
+  } else {
+    text("AU! Stromek tě dostal…", W / 2, y + 60 * S, 40 * S, "#ffb3b3", "rgba(60,10,20,0.95)");
+    text(`Stromku zbývá ${tree.hp} ${tree.hp === 1 ? "život" : tree.hp < 5 ? "životy" : "životů"}. Zkus to znovu!`, W / 2, y + 115 * S, 21 * S, "#ffffff", null);
+  }
+  if (sinSlavy[level].length) {
+    const radek = sinSlavy[level].map((z, i) => `${i + 1}. ${z.jmeno} ${z.hodnota.toFixed(1)} s`).join("   ");
+    text(`Síň slávy: ${radek}`, W / 2, y + 186 * S, 16 * S, "#ffe082", null);
+  }
+  const prompt = !won ? "MEZERNÍK – zkusit znovu" : last ? "MEZERNÍK – hrát od začátku" : "MEZERNÍK – Level 2";
+  if (Math.floor(gt * 2) % 2 === 0) text(prompt, W / 2, y + h - 46 * S, 26 * S, "#ffffff", "rgba(20,90,40,0.9)");
+}
+
+/* ---------- ovládání ---------- */
+const keys = {};
+addEventListener("keydown", (e) => {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+  if (e.repeat) return;
+  audio();
+  if (e.code === "KeyM") toggleMusic();
+  else if (e.code === "KeyP" && state === "play") paused = !paused;
+  else if (["Space", "Enter", "Digit1", "Digit2", "Numpad1", "Numpad2"].includes(e.code)) {
+    if (state === "menu" || ((state === "win" || state === "lose") && endT > 1)) {
+      const lv = e.code.endsWith("1") ? 0 : e.code.endsWith("2") ? 1
+        : state === "menu" ? 0 : state === "lose" ? level : (level + 1) % LEVELS.length;
+      startGame(lv);
+      if (musicOn && !musicBus) startMusic();
+    }
+  } else if ((e.code === "KeyR" || e.key.toLowerCase() === "r") && !paused) croak();
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+addEventListener("blur", () => { for (const k in keys) keys[k] = false; if (state === "play") paused = true; });
+addEventListener("resize", resize);
+
+/* ---------- start ---------- */
+resize();
+resetActors();
+frog.y = BOT - 30 * S; tree.y = BOT - 10 * S; frog.x = W * 0.14; tree.x = W * 0.86;
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) update(dt); else gt += dt;
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

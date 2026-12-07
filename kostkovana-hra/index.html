@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kostkovaná hra</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&family=Nunito:wght@500;700;800&display=swap&subset=latin-ext" rel="stylesheet">
+<style>
+/* VOICE occasion: a toy for drawing your own hero and playing with it
+   IDEA a squared school notebook (čtverečkovaný sešit) lying on a blue cover
+   PICTURE the pixel grid you draw on, and beside it a graph-paper field where the drawing walks
+   COLOUR notebook-cover blue ground, white paper, light blue squares, red margin, yellow stars
+   TYPE Patrick Hand for headings + Nunito for controls
+   LAYOUT laptop: editor page left, play page right; phone: title, editor, play field, d-pad */
+:root{color-scheme:light dark;--desk:light-dark(#2350c8,#0c1530);--paper:light-dark(#fffdf8,#16203a);--line:light-dark(#cfe0f6,#26375c);--line2:light-dark(#9fbfe9,#36507f);--ink:light-dark(#1b2a4a,#e8eefc);--soft:light-dark(#5b6b8c,#9fb0d3);--red:#e5383b;--star:#ffc93c;--chip:light-dark(#eef3fb,#1e2a48)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+header{padding:18px max(3vw,16px) 6px;color:#fff;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px}
+h1{font:400 clamp(32px,4.4vw,46px)/1.05 "Patrick Hand",cursive;margin:0;letter-spacing:-.01em}
+header p{margin:0;opacity:.85;font-size:15px}
+main{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);gap:18px;padding:12px max(3vw,16px) 24px;align-items:start}
+.page{background:var(--paper);border-radius:6px 14px 14px 6px;box-shadow:0 2px 0 rgb(0 0 0/.12),0 10px 24px rgb(0 0 0/.18);padding:16px 16px 16px 30px;position:relative}
+.page::before{content:"";position:absolute;inset-block:0;inset-inline-start:18px;width:2px;background:color-mix(in oklch,var(--red) 70%,transparent)}
+h2{font:400 26px/1.1 "Patrick Hand",cursive;margin:0 0 10px}
+.ed{position:relative;aspect-ratio:1;width:100%;touch-action:none;cursor:crosshair}
+.ed canvas{position:absolute;inset:0;width:100%;height:100%}
+.pal{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:12px 0 10px}
+.pal button{height:38px;border-radius:8px;border:2px solid color-mix(in oklch,var(--ink) 18%,transparent);cursor:pointer;padding:0}
+.pal button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+.pal .er{background:repeating-conic-gradient(var(--line) 0 25%,var(--paper) 0 50%) 0 0/12px 12px}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.btn{font:700 15px Nunito,sans-serif;color:var(--ink);background:var(--chip);border:1.5px solid color-mix(in oklch,var(--ink) 16%,transparent);border-radius:10px;min-height:40px;padding:0 12px;cursor:pointer}
+.btn:hover{border-color:var(--ink)}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.btn:focus-visible,.pal button:focus-visible,input:focus-visible{outline:3px solid var(--star);outline-offset:2px}
+.play{display:flex;flex-direction:column;gap:10px}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.score{font:400 28px/1 "Patrick Hand",cursive;white-space:nowrap}
+.score b{color:#c98a00}
+.fig{position:relative;height:clamp(320px,64vh,620px);border-radius:8px;overflow:hidden;outline:none}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.fig:focus-visible{box-shadow:0 0 0 3px var(--star)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;font-size:15px;color:var(--soft)}
+.ctl label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+input[type=range]{accent-color:var(--red);width:130px}
+.hint{font-size:14px;color:var(--soft);margin:8px 0 0}
+kbd{font:700 13px Nunito,sans-serif;border:1.5px solid var(--line2);border-bottom-width:3px;border-radius:5px;padding:0 5px;color:var(--ink)}
+.pad{display:none;grid-template-columns:repeat(3,60px) minmax(110px,150px);grid-template-rows:60px;gap:8px;justify-content:space-between;touch-action:none;user-select:none;-webkit-user-select:none}
+.pad button{font:800 24px Nunito,sans-serif;border-radius:14px;border:0;background:var(--ink);color:var(--paper);touch-action:none}
+.pad button.on{background:var(--red)}
+.pad .j{grid-column:4;background:var(--red);font-size:20px}.pad .j.on{background:var(--ink)}
+@media(hover:none){.pad{display:grid}}
+.saves{margin-top:14px;border-top:1.5px dashed var(--line2);padding-top:10px}
+h3{font:400 22px/1.1 "Patrick Hand",cursive;margin:0 0 8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.saverow{display:flex;gap:6px}
+#nm{flex:1;font:16px Nunito,sans-serif;min-height:40px;border:1.5px solid var(--line2);border-radius:10px;padding:0 10px;background:var(--paper);color:var(--ink)}
+.chars{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:10px}
+.ch{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;background:var(--chip);border-radius:10px;padding:8px 4px 4px;border:2px solid transparent}
+.ch.on{border-color:var(--red)}
+.th{border:0;background:var(--paper);border-radius:8px;padding:4px;cursor:pointer;width:64px;height:64px}
+.th:hover{outline:2px solid var(--line2)}
+.th canvas{width:56px;height:56px;image-rendering:pixelated;display:block}
+.nm{font-size:13px;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x{position:absolute;top:2px;inset-inline-end:2px;border:0;background:none;color:var(--soft);cursor:pointer;font:700 13px Nunito,sans-serif;min-width:26px;min-height:26px;border-radius:7px}
+.x.arm{background:var(--red);color:#fff;padding:0 6px}
+.empty,.note{font-size:13px;color:var(--soft);margin:6px 0 0}
+.empty{grid-column:1/-1}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}.edwrap{max-width:440px;margin-inline:auto}.fig{height:clamp(300px,55vh,480px)}}
+@media(max-width:420px){.page{padding:12px 10px 12px 24px}.page::before{inset-inline-start:13px}}
+@media(prefers-reduced-motion:reduce){.fig canvas{transition:none}}
+.hrac-odznak{margin-inline-start:auto}
+.score small{font-size:20px;color:var(--soft)}
+</style>
+<script src="../spolecne/hrac.js"></script>
+<script src="../spolecne/rekordy.js"></script>
+</head>
+<body>
+<header>
+  <h1>Kostkovaná hra</h1>
+  <p>Nakresli postavičku do čtverečků a skákej s ní po sešitě přes bedny a kaňky.</p>
+  <span data-hrac-odznak></span>
+</header>
+<main>
+  <section class="page" aria-label="Kreslení">
+    <h2>1. Nakresli</h2>
+    <div class="edwrap">
+      <div class="ed" id="ed"><canvas id="edc" aria-label="Kostkované plátno 16 × 16"></canvas></div>
+      <div class="pal" id="pal" role="group" aria-label="Barvy"></div>
+      <div class="row" role="group" aria-label="Nástroje">
+        <button class="btn" id="tPen" aria-pressed="true">Pero</button>
+        <button class="btn" id="tFill" aria-pressed="false">Kyblík</button>
+        <button class="btn" id="undo">Zpět</button>
+        <button class="btn" id="mirror">Zrcadlit</button>
+        <button class="btn" id="clear">Smazat vše</button>
+        <button class="btn" id="sample">Žabák</button>
+      </div>
+      <div class="saves">
+        <h3>Moje postavy</h3>
+        <form class="saverow" id="saveForm">
+          <label class="sr" for="nm">Jméno postavy</label>
+          <input id="nm" maxlength="40" placeholder="Jméno, třeba Panáček" autocomplete="off">
+          <button class="btn" type="submit">Uložit</button>
+        </form>
+        <div class="chars" id="chars"></div>
+        <p class="note" id="note" aria-live="polite"></p>
+      </div>
+      <p class="hint">Levé tlačítko kreslí, pravé maže. Postavička by měla koukat doprava, při chůzi doleva se sama otočí.</p>
+    </div>
+  </section>
+  <section class="page play" aria-label="Hraní">
+    <div class="top">
+      <h2 style="margin:0">2. Hraj</h2>
+      <div class="score">Hvězdičky: <b id="sc">0</b> <small>· rekord <b id="rk">0</b></small></div>
+    </div>
+    <div class="fig" id="fig" tabindex="0" aria-label="Hrací plocha, ovládání šipkami"><canvas id="pc"></canvas></div>
+    <div class="pad" id="pad">
+      <button data-k="left" aria-label="Doleva">◀</button>
+      <button data-k="down" aria-label="Seskočit z plošiny">▼</button>
+      <button data-k="right" aria-label="Doprava">▶</button>
+      <button class="j" data-k="jump">Skok</button>
+    </div>
+    <div class="ctl">
+      <span><kbd>←</kbd> <kbd>→</kbd> chůze, <kbd>↑</kbd> nebo <kbd>mezerník</kbd> skok, <kbd>↓</kbd> seskok z plošiny. Kaňkám se vyhni!</span>
+      <label for="spd">Rychlost <input type="range" id="spd" min="1" max="10" value="5"></label>
+      <label for="siz">Velikost <input type="range" id="siz" min="2" max="5" value="4"></label>
+      <button class="btn" id="reset">Nový svět</button>
+    </div>
+  </section>
+</main>
+<script>
+{
+const N = 16;
+const COLORS = {k:'#1d1d24',w:'#ffffff',r:'#e63946',o:'#f4a261',y:'#ffd23f',g:'#2a9d4b',l:'#8ed16f',b:'#2f6fdb',c:'#5fc8f0',p:'#8e5bd6',n:'#8b5a2b',s:'#ff8fab'};
+const KEYS = Object.keys(COLORS);
+const FROG = [
+  '................','......kkkk......','....kkggggkk....','...kggggggggk...',
+  '..kggggggwwwgk..','..kgggggwwkkgk..','.kggggggwwkkggk.','.kgggggggwwgggk.',
+  '.kggggggggggssk.','.kgggggggkkkggk.','.kggggggggggggk.','..kggggggggggk..',
+  '...kkggggggkk...','....kkkkkkkk....','...ooo....ooo...','................'];
+const fromRows = rows => rows.flatMap(r => r.padEnd(N, '.').slice(0, N).split('').map(ch => COLORS[ch] ? ch : ''));
+
+const $ = id => document.getElementById(id);
+const edc = $('edc'), ex = edc.getContext('2d');
+const pc = $('pc'), px = pc.getContext('2d');
+const fig = $('fig');
+const sprite = document.createElement('canvas'); sprite.width = sprite.height = N;
+const sx = sprite.getContext('2d');
+
+let grid = fromRows(FROG), color = 'r', tool = 'pen', undo = [];
+let score = 0;
+/* rekord = nejvíc hvězdiček v jednom světě, pro každého hráče zvlášť */
+const HRA = 'kostkovana-hra/hvezdicky';
+let rekord = 0;
+const nactiRekord = async () => { rekord = (await Rekordy.osobni(HRA))?.hodnota ?? 0; $('rk').textContent = rekord; };
+nactiRekord();
+addEventListener('hrac-zmena', nactiRekord);
+const me = {x: 120, y: 120, vx: 0, vy: 0, face: 1, walk: 0};
+let stars = [], pops = [];
+const held = new Set();
+
+const save = () => { try { localStorage.setItem('kh-grid', JSON.stringify(grid)); } catch (e) {} scheduleCur(); renderChars(); };
+const probe = document.createElement('i'); probe.style.display = 'none'; document.body.append(probe);
+let tone = {};
+const readTones = () => { for (const n of ['--paper', '--line', '--line2', '--ink']) { probe.style.color = `var(${n})`; tone[n] = getComputedStyle(probe).color; } };
+const cssv = name => tone[name] || '#888';
+readTones();
+const NAMES = {k:'černá',w:'bílá',r:'červená',o:'oranžová',y:'žlutá',g:'zelená',l:'světle zelená',b:'modrá',c:'světle modrá',p:'fialová',n:'hnědá',s:'růžová'};
+
+/* ---------- editor ---------- */
+const pal = $('pal');
+pal.innerHTML = KEYS.map(k => `<button data-c="${k}" style="background:${COLORS[k]}" aria-label="${NAMES[k]}" title="${NAMES[k]}" aria-pressed="${k === color}"></button>`).join('')
+  + '<button class="er" data-c="" aria-label="Guma" aria-pressed="false"></button>';
+pal.style.gridTemplateColumns = 'repeat(7,minmax(0,1fr))';
+pal.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  color = b.dataset.c;
+  pal.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+const setTool = t => { tool = t; $('tPen').setAttribute('aria-pressed', t === 'pen'); $('tFill').setAttribute('aria-pressed', t === 'fill'); };
+$('tPen').onclick = () => setTool('pen');
+$('tFill').onclick = () => setTool('fill');
+const push = () => { touched = true; undo.push(grid.slice()); if (undo.length > 60) undo.shift(); };
+const changed = () => { buildSprite(); drawEd(); save(); };
+$('undo').onclick = () => { if (undo.length) { grid = undo.pop(); changed(); } };
+$('clear').onclick = () => { protect(); push(); grid = grid.map(() => ''); changed(); };
+$('sample').onclick = () => { protect(); push(); grid = fromRows(FROG); changed(); };
+$('mirror').onclick = () => { push(); const g = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) g.push(grid[y * N + N - 1 - x]); grid = g; changed(); };
+
+const fill = (i, to) => {
+  const from = grid[i]; if (from === to) return;
+  const st = [i];
+  while (st.length) {
+    const j = st.pop(); if (grid[j] !== from) continue;
+    grid[j] = to; const x = j % N, y = (j / N) | 0;
+    if (x > 0) st.push(j - 1); if (x < N - 1) st.push(j + 1);
+    if (y > 0) st.push(j - N); if (y < N - 1) st.push(j + N);
+  }
+};
+
+function drawEd() {
+  const W = edc.clientWidth, d = devicePixelRatio || 1;
+  if (!W) return;
+  edc.width = edc.height = Math.round(W * d);
+  ex.setTransform(d, 0, 0, d, 0, 0);
+  const c = W / N;
+  ex.fillStyle = cssv('--paper'); ex.fillRect(0, 0, W, W);
+  for (let i = 0; i < N * N; i++) if (grid[i]) {
+    ex.fillStyle = COLORS[grid[i]];
+    ex.fillRect((i % N) * c, ((i / N) | 0) * c, c + .5, c + .5);
+  }
+  ex.lineWidth = 1;
+  for (let i = 0; i <= N; i++) {
+    ex.strokeStyle = i % 4 === 0 ? cssv('--line2') : cssv('--line');
+    const p = Math.round(i * c) + .5;
+    ex.beginPath(); ex.moveTo(p, 0); ex.lineTo(p, W); ex.moveTo(0, p); ex.lineTo(W, p); ex.stroke();
+  }
+}
+const edRO = new ResizeObserver(drawEd); edRO.observe($('ed'));
+
+let painting = null, last = -1;
+const cellAt = e => {
+  const r = edc.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / r.width * N), y = Math.floor((e.clientY - r.top) / r.height * N);
+  return x < 0 || y < 0 || x >= N || y >= N ? -1 : y * N + x;
+};
+const paint = i => { if (i < 0 || i === last) return; last = i; grid[i] = painting; buildSprite(); drawEd(); };
+edc.addEventListener('contextmenu', e => e.preventDefault());
+edc.addEventListener('pointerdown', e => {
+  const i = cellAt(e); if (i < 0) return;
+  e.preventDefault(); push();
+  const c = e.button === 2 ? '' : color;
+  if (tool === 'fill' && e.button !== 2) { fill(i, c); changed(); return; }
+  painting = c; last = -1; edc.setPointerCapture(e.pointerId); paint(i);
+});
+edc.addEventListener('pointermove', e => { if (painting !== null) paint(cellAt(e)); });
+const stop = () => { if (painting !== null) { painting = null; save(); } };
+edc.addEventListener('pointerup', stop); edc.addEventListener('pointercancel', stop);
+
+/* ---------- sprite ---------- */
+let bounds = null;
+function buildSprite() {
+  sx.clearRect(0, 0, N, N);
+  let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  for (let i = 0; i < N * N; i++) if (grid[i]) {
+    const x = i % N, y = (i / N) | 0;
+    sx.fillStyle = COLORS[grid[i]]; sx.fillRect(x, y, 1, 1);
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  bounds = x1 < 0 ? null : {x0, y0, x1, y1};
+}
+
+/* ---------- play ---------- */
+const T = 24;
+let W = 0, H = 0, seed = 1 + Math.floor(Math.random() * 1e6);
+let solids = [], plats = [], blots = [], groundTop = 0;
+const scale = () => +$('siz').value;
+const speed = () => 120 + +$('spd').value * 30;
+const GRAV = 2300, JUMP = Math.sqrt(2 * GRAV * T * 5.9);
+const rng = s => () => (s = s * 16807 % 2147483647) / 2147483647;
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const hit = (x, y, hw, hh, s) => x + hw > s.x && x - hw < s.x + s.w && y > s.y && y - hh < s.y + s.h;
+
+function build() {
+  const rnd = rng(seed);
+  const cols = Math.floor(W / T), rows = Math.floor(H / T);
+  groundTop = (rows - 1) * T;
+  solids = [{x: -50, y: groundTop, w: W + 100, h: H - groundTop + 50, k: 'g'}];
+  plats = []; blots = [];
+  for (let y = groundTop - 5 * T; y > 3 * T; y -= 5 * T) {
+    let c = 1 + Math.floor(rnd() * 4);
+    while (c < cols - 3) {
+      const len = Math.min(3 + Math.floor(rnd() * 4), cols - 1 - c);
+      plats.push({x: c * T, y, w: len * T, h: 10});
+      c += len + 3 + Math.floor(rnd() * 5);
+    }
+  }
+  let c = 6;
+  while (c < cols - 3) {
+    if (rnd() < .55) {
+      const w = rnd() < .35 ? 2 : 1, h = rnd() < .45 ? 2 : 1;
+      solids.push({x: c * T, y: groundTop - h * T, w: w * T, h: h * T, k: 'c'});
+      c += w;
+    } else {
+      blots.push({x: c * T + 4, y: groundTop - 6, w: 2 * T - 8, h: 6});
+      c += 2;
+    }
+    c += 4 + Math.floor(rnd() * 5);
+  }
+}
+
+const crates = () => solids.filter(s => s.k === 'c');
+const starCount = () => clamp(Math.round(W * H / 60000), 3, 7);
+function addStar() {
+  if (!W) return;
+  const surf = plats.map(p => ({x0: p.x + 8, x1: p.x + p.w - 8, y: p.y}));
+  surf.push({x0: T, x1: W - T, y: groundTop});
+  crates().forEach(o => surf.push({x0: o.x + 6, x1: o.x + o.w - 6, y: o.y}));
+  for (let t = 0; t < 40; t++) {
+    const f = surf[Math.floor(Math.random() * surf.length)];
+    const st = {x: f.x0 + Math.random() * (f.x1 - f.x0), y: f.y - T * 1.4, t: Math.random() * 6};
+    if (Math.hypot(st.x - me.x, st.y - me.y) < 140) continue;
+    if (stars.some(o => Math.hypot(o.x - st.x, o.y - st.y) < 60)) continue;
+    if (crates().some(o => st.x > o.x - 14 && st.x < o.x + o.w + 14 && st.y > o.y - 14)) continue;
+    stars.push(st); return;
+  }
+}
+const fillStars = () => { stars = []; for (let i = 0; i < starCount(); i++) addStar(); };
+const spawn = () => { me.x = T * 2.5; me.y = groundTop; me.vx = me.vy = 0; me.inv = 0; };
+
+function resizePlay() {
+  const d = devicePixelRatio || 1, was = W;
+  W = fig.clientWidth; H = fig.clientHeight;
+  if (!W || !H) return;
+  pc.width = Math.round(W * d); pc.height = Math.round(H * d);
+  px.setTransform(d, 0, 0, d, 0, 0);
+  build();
+  if (!was || me.x > W || me.y > groundTop) spawn();
+  fillStars();
+}
+const playRO = new ResizeObserver(resizePlay); playRO.observe(fig);
+
+const box = () => {
+  const S = scale(), b = bounds || {x0: 4, x1: 11, y0: 4, y1: 15};
+  return {hw: (b.x1 - b.x0 + 1) * S * .4, hh: (b.y1 - b.y0 + 1) * S * .95};
+};
+
+function starPath(x, y, r) {
+  px.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r;
+    px.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  px.closePath();
+}
+
+const KEYMAP = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'jump', ArrowDown: 'down', ' ': 'jump', a: 'left', d: 'right', w: 'jump', s: 'down'};
+const press = k => {
+  if (k === 'jump' && !held.has('jump')) me.buf = .14;
+  if (k === 'down' && !held.has('down')) me.drop = .25;
+  held.add(k);
+};
+addEventListener('keydown', e => {
+  const k = KEYMAP[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (!k) return;
+  if (e.target.matches?.('input[type=text],textarea')) return;
+  e.preventDefault(); press(k);
+});
+addEventListener('keyup', e => { const k = KEYMAP[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k) held.delete(k); });
+addEventListener('blur', () => held.clear());
+document.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('change', () => { r.blur(); fig.focus({preventScroll: true}); }));
+
+$('pad').querySelectorAll('button').forEach(b => {
+  const k = b.dataset.k;
+  const on = e => { e.preventDefault(); press(k); b.classList.add('on'); };
+  const off = () => { held.delete(k); b.classList.remove('on'); };
+  b.addEventListener('pointerdown', on);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => b.addEventListener(t, off));
+});
+$('reset').onclick = () => {
+  seed = 1 + Math.floor(Math.random() * 1e6); score = 0; $('sc').textContent = 0;
+  build(); spawn(); fillStars(); fig.focus({preventScroll: true});
+};
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+Object.assign(me, {buf: 0, drop: 0, coy: 0, inv: 0, ground: false, squash: 0});
+let prev = performance.now();
+function frame(now) {
+  const dt = Math.min(.033, (now - prev) / 1000); prev = now;
+  if (W) step(dt);
+  draw(dt, now / 1000);
+  requestAnimationFrame(frame);
+}
+
+function step(dt) {
+  me.buf -= dt; me.drop -= dt; me.coy -= dt; me.inv -= dt;
+  const ix = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
+  if (ix) me.face = ix;
+  me.vx += (ix * speed() - me.vx) * (1 - Math.exp((me.ground ? -16 : -7) * dt));
+  if (me.buf > 0 && me.coy > 0) { me.vy = -JUMP; me.buf = me.coy = 0; me.ground = false; }
+  if (!held.has('jump') && me.vy < 0) me.vy += GRAV * dt * 1.6;
+  me.vy = Math.min(me.vy + GRAV * dt, 1400);
+  const {hw, hh} = box();
+
+  me.x = clamp(me.x + me.vx * dt, hw, W - hw);
+  for (const s of solids) if (s.k === 'c' && hit(me.x, me.y, hw, hh, s)) {
+    me.x = me.x < s.x + s.w / 2 ? s.x - hw - .01 : s.x + s.w + hw + .01; me.vx = 0;
+  }
+
+  const py = me.y; me.y += me.vy * dt; me.ground = false;
+  const land = y => { if (me.vy > 500 && !reduced) me.squash = Math.min(.3, me.vy / 3500); me.y = y; me.vy = 0; me.ground = true; };
+  for (const s of solids) if (hit(me.x, me.y, hw, hh, s)) {
+    if (me.vy >= 0 && py - .5 <= s.y) land(s.y);
+    else { me.y = s.y + s.h + hh; me.vy = 0; }
+  }
+  if (me.drop <= 0 && me.vy >= 0) for (const p of plats)
+    if (py <= p.y + .5 && me.y >= p.y && me.x + hw > p.x && me.x - hw < p.x + p.w) land(p.y);
+  if (me.ground) me.coy = .1;
+  if (me.y - hh > H + 100) spawn();
+  me.squash *= Math.exp(-10 * dt);
+  me.walk = me.ground && Math.abs(me.vx) > 20 ? me.walk + dt * (6 + Math.abs(me.vx) / 40) : 0;
+
+  if (me.inv <= 0) for (const b of blots) if (hit(me.x, me.y, hw * .7, hh, b)) {
+    me.inv = 1.2; me.vy = -JUMP * .55; me.ground = false;
+    me.vx = (me.x < b.x + b.w / 2 ? -1 : 1) * 380;
+    score = Math.max(0, score - 1); $('sc').textContent = score;
+    pops.push({x: me.x, y: me.y - hh, t: 0, txt: 'Au!', c: '#e5383b'});
+    break;
+  }
+  const cy = me.y - hh / 2, r = Math.max(hw, hh / 2) + 10;
+  for (let i = stars.length - 1; i >= 0; i--) {
+    const s = stars[i];
+    if (Math.abs(s.x - me.x) < hw + 10 && Math.abs(s.y - cy) < hh / 2 + 10 && Math.hypot(s.x - me.x, s.y - cy) < r) {
+      stars.splice(i, 1); score++; $('sc').textContent = score;
+      if (score > rekord) { rekord = score; $('rk').textContent = rekord; Rekordy.uloz(HRA, score); }
+      pops.push({x: s.x, y: s.y, t: 0, txt: '+1', c: '#c98a00', ring: true}); addStar();
+    }
+  }
+}
+
+function hatch(x, y, w, h, gap) {
+  px.save(); px.beginPath(); px.rect(x, y, w, h); px.clip(); px.beginPath();
+  for (let i = -h; i < w; i += gap) { px.moveTo(x + i, y + h); px.lineTo(x + i + h, y); }
+  px.stroke(); px.restore();
+}
+
+function draw(dt, t) {
+  if (!W) return;
+  const paper = cssv('--paper'), line = cssv('--line'), line2 = cssv('--line2'), ink = cssv('--ink');
+  px.fillStyle = paper; px.fillRect(0, 0, W, H);
+  px.lineWidth = 1;
+  for (let x = 0, i = 0; x <= W; x += T, i++) { px.strokeStyle = i % 5 ? line : line2; px.beginPath(); px.moveTo(x + .5, 0); px.lineTo(x + .5, H); px.stroke(); }
+  for (let y = 0, i = 0; y <= H; y += T, i++) { px.strokeStyle = i % 5 ? line : line2; px.beginPath(); px.moveTo(0, y + .5); px.lineTo(W, y + .5); px.stroke(); }
+
+  // ground: pencil-hatched strip
+  px.strokeStyle = ink; px.globalAlpha = .35; px.lineWidth = 1.5;
+  hatch(0, groundTop, W, H - groundTop, 7);
+  px.globalAlpha = 1; px.lineWidth = 3;
+  px.beginPath(); px.moveTo(0, groundTop + 1.5); px.lineTo(W, groundTop + 1.5); px.stroke();
+
+  // platforms: ruled pencil bars
+  for (const p of plats) {
+    px.fillStyle = ink; px.beginPath(); px.roundRect(p.x, p.y, p.w, p.h, 4); px.fill();
+    px.strokeStyle = ink; px.globalAlpha = .3; px.lineWidth = 1.5;
+    hatch(p.x + 3, p.y + p.h, p.w - 6, 8, 6); px.globalAlpha = 1;
+  }
+
+  // crates
+  for (const c of crates()) for (let x = c.x; x < c.x + c.w; x += T) for (let y = c.y; y < c.y + c.h; y += T) {
+    px.fillStyle = '#d4964f'; px.fillRect(x + 1, y + 1, T - 2, T - 2);
+    px.strokeStyle = '#7a4a1c'; px.lineWidth = 2; px.strokeRect(x + 2, y + 2, T - 4, T - 4);
+    px.beginPath(); px.moveTo(x + 4, y + 4); px.lineTo(x + T - 4, y + T - 4); px.moveTo(x + T - 4, y + 4); px.lineTo(x + 4, y + T - 4); px.stroke();
+    px.fillStyle = 'rgb(255 255 255 / .25)'; px.fillRect(x + 2, y + 2, T - 4, 2);
+  }
+
+  // ink blots (hazard)
+  for (const b of blots) {
+    const cx = b.x + b.w / 2;
+    px.fillStyle = '#2b3fd1';
+    px.beginPath(); px.ellipse(cx, groundTop, b.w / 2 + 2, 8, 0, Math.PI, 0); px.fill();
+    px.beginPath(); px.ellipse(cx, groundTop + 1, b.w / 2 + 6, 3, 0, 0, Math.PI * 2); px.fill();
+    for (const [dx, dy, r] of [[-b.w / 2 - 6, -6, 2.5], [b.w / 2 + 5, -9, 2], [4, -13, 2.2]]) { px.beginPath(); px.arc(cx + dx, groundTop + dy, r, 0, Math.PI * 2); px.fill(); }
+    px.fillStyle = 'rgb(255 255 255 / .55)'; px.beginPath(); px.ellipse(cx - 5, groundTop - 4, 4, 1.6, -.3, 0, Math.PI * 2); px.fill();
+  }
+
+  for (const s of stars) {
+    const r = 11 + (reduced ? 0 : Math.sin(t * 3 + s.t) * 1.5);
+    starPath(s.x, s.y, r); px.fillStyle = '#ffc93c'; px.fill();
+    px.lineWidth = 2; px.strokeStyle = '#b07a00'; px.stroke();
+  }
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const p = pops[i]; p.t += dt;
+    if (p.t > .6) { pops.splice(i, 1); continue; }
+    px.globalAlpha = 1 - p.t / .6;
+    px.fillStyle = p.c; px.font = '700 18px Nunito, sans-serif'; px.textAlign = 'center';
+    px.fillText(p.txt, p.x, p.y - 14 - p.t * 50);
+    if (p.ring) { starPath(p.x, p.y, 11 + p.t * 30); px.strokeStyle = '#ffc93c'; px.lineWidth = 2; px.stroke(); }
+    px.globalAlpha = 1;
+  }
+
+  if (!bounds) {
+    px.fillStyle = ink; px.font = '400 24px "Patrick Hand", cursive'; px.textAlign = 'center';
+    px.fillText('Nakresli vlevo postavičku', W / 2, H / 2);
+    return;
+  }
+  if (me.inv > 0 && Math.floor(me.inv * 10) % 2) return;
+  const S = scale(), b = bounds, cx = (b.x0 + b.x1 + 1) / 2;
+  const st = me.ground || reduced ? 0 : Math.min(.12, Math.abs(me.vy) / 7000);
+  const sy = 1 - me.squash + st, sxx = 1 + me.squash * .8 - st * .5;
+  const bob = reduced ? 0 : Math.abs(Math.sin(me.walk)) * S;
+  px.save();
+  px.translate(me.x, me.y - bob);
+  px.scale(me.face * sxx, sy);
+  px.imageSmoothingEnabled = false;
+  px.drawImage(sprite, -cx * S, -(b.y1 + 1) * S, N * S, N * S);
+  px.restore();
+}
+
+/* ---------- saved characters ---------- */
+const g2s = g => g.map(c => c || '.').join('');
+const s2g = s => typeof s === 'string' && s.length === N * N ? s.split('').map(c => COLORS[c] ? c : '') : null;
+const FROG_S = g2s(fromRows(FROG));
+const blank = s => !s || /^\.+$/.test(s);
+const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const hhmm = () => new Date().toLocaleTimeString('cs-CZ', {hour: '2-digit', minute: '2-digit'});
+let chars = [], store = null, curTimer = 0, curSent = '', touched = false, armed = null, bootCands = [];
+
+const localChars = () => {
+  try {
+    const l = JSON.parse(localStorage.getItem('kh-postavy') || '[]');
+    return Array.isArray(l) ? l.filter(c => c && typeof c.id === 'string' && s2g(c.g)).map(c => ({id: c.id, name: String(c.name || 'Postava').slice(0, 40), g: c.g, at: +c.at || 0})) : [];
+  } catch (e) { return []; }
+};
+const mirror = () => { try { localStorage.setItem('kh-postavy', JSON.stringify(chars)); } catch (e) {} };
+const note = t => { $('note').textContent = t; };
+
+async function put(ch) {
+  const i = chars.findIndex(c => c.id === ch.id);
+  if (i >= 0) chars[i] = ch; else chars.push(ch);
+  renderChars(); mirror();
+  if (store) {
+    try { await store.doc(ch.id).set({name: ch.name, g: ch.g, at: ch.at}); }
+    catch (e) { note(e?.code === 'quota_exceeded' ? 'Úložiště je plné, smaž nějakou starou postavu.' : 'Na účet se postavu uložit nepovedlo, zůstala jen v tomto prohlížeči.'); }
+  }
+}
+async function removeChar(id) {
+  chars = chars.filter(c => c.id !== id); renderChars(); mirror();
+  if (store) try { await store.doc(id).delete(); } catch (e) {}
+}
+function scheduleCur() {
+  clearTimeout(curTimer);
+  curTimer = setTimeout(async () => {
+    const g = g2s(grid);
+    if (!store || g === curSent) return;
+    curSent = g;
+    try { await store.doc('aktualni').set({g, at: Date.now()}); } catch (e) { curSent = ''; }
+  }, 900);
+}
+/* keep an unsaved drawing before something replaces it */
+function protect() {
+  const g = g2s(grid);
+  if (blank(g) || g === FROG_S || chars.some(c => c.g === g)) return;
+  const name = 'Kresba ' + hhmm();
+  put({id: newId(), name, g, at: Date.now()});
+  note(`Rozkreslenou postavu jsem schoval jako „${name}“.`);
+}
+function rescue(cur) {
+  const seen = new Set();
+  for (const g of bootCands) {
+    if (blank(g) || g === FROG_S || g === cur || seen.has(g) || chars.some(c => c.g === g)) continue;
+    seen.add(g);
+    put({id: newId(), name: 'Obnovená kresba', g, at: Date.now()});
+    note('Našel jsem v prohlížeči starší kresbu a uložil ji jako „Obnovená kresba“.');
+  }
+}
+
+function thumb(g) {
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const t = c.getContext('2d'), a = s2g(g);
+  a.forEach((k, i) => { if (k) { t.fillStyle = COLORS[k]; t.fillRect(i % N, (i / N) | 0, 1, 1); } });
+  return c;
+}
+function renderChars() {
+  const box = $('chars'), cur = g2s(grid);
+  box.replaceChildren();
+  if (!chars.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Zatím tu žádná postava není. Dej jí jméno a ulož ji.'; box.append(p); return; }
+  for (const c of chars) {
+    const d = document.createElement('div'); d.className = 'ch' + (c.g === cur ? ' on' : '');
+    const b = document.createElement('button'); b.className = 'th'; b.dataset.act = 'load'; b.dataset.id = c.id;
+    b.setAttribute('aria-label', 'Načíst ' + c.name); b.append(thumb(c.g));
+    const n = document.createElement('span'); n.className = 'nm'; n.textContent = c.name; n.title = c.name;
+    const x = document.createElement('button'); x.className = 'x' + (armed === c.id ? ' arm' : ''); x.dataset.act = 'del'; x.dataset.id = c.id;
+    x.textContent = armed === c.id ? 'Smazat?' : '✕'; x.setAttribute('aria-label', 'Smazat ' + c.name);
+    d.append(b, n, x); box.append(d);
+  }
+}
+$('chars').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const c = chars.find(x => x.id === b.dataset.id); if (!c) return;
+  if (b.dataset.act === 'del') {
+    if (armed === c.id) { armed = null; removeChar(c.id); note(`„${c.name}“ je smazaná.`); }
+    else { armed = c.id; renderChars(); }
+    return;
+  }
+  armed = null; protect(); push(); grid = s2g(c.g); $('nm').value = c.name; changed();
+});
+$('saveForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const g = g2s(grid);
+  if (blank(g)) { note('Nejdřív něco nakresli.'); return; }
+  const name = $('nm').value.trim().slice(0, 40) || 'Postava ' + (chars.length + 1);
+  const same = chars.find(c => c.name === name);
+  put({id: same ? same.id : newId(), name, g, at: same ? same.at : Date.now()});
+  $('nm').value = name;
+  note(same ? `„${name}“ je přepsaná novou kresbou.` : `„${name}“ je uložená.`);
+});
+
+async function initStore() {
+  const localNote = 'Postavy se ukládají jen v tomto prohlížeči.';
+  let db = null, uid = null;
+  try {
+    if (window.claude?.use) {
+      const [d, u] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+      db = d; uid = d && u ? await u.id() : null;
+    }
+  } catch (e) { db = null; }
+  if (!db || !uid) { rescue(''); if (!$('note').textContent) note(localNote); return; }
+  store = db.collection('data/users/' + uid);
+  let first = true;
+  const timer = setTimeout(() => { if (first) note('Uložené postavy se zatím nepodařilo načíst, zkouším to dál.'); }, 10000);
+  store.onSnapshot(async snap => {
+    const list = []; let cur = '';
+    for (const d of snap.docs) {
+      const v = d.data() || {};
+      if (d.id === 'aktualni') { if (s2g(v.g)) cur = v.g; continue; }
+      if (s2g(v.g)) list.push({id: d.id, name: String(v.name || 'Postava').slice(0, 40), g: v.g, at: +v.at || 0});
+    }
+    list.sort((a, b) => a.at - b.at);
+    if (snap.metadata.fromCache && first) return;
+    const local = chars;
+    chars = list;
+    if (first) {
+      first = false; clearTimeout(timer);
+      curSent = cur;
+      if (cur && !touched && cur !== g2s(grid)) { grid = s2g(cur); buildSprite(); drawEd(); try { localStorage.setItem('kh-grid', JSON.stringify(grid)); } catch (e) {} }
+      for (const c of local) if (!chars.some(x => x.id === c.id || x.g === c.g)) await put(c);
+      rescue(cur);
+      if (!$('note').textContent) note('Postavy se ukládají k tvému účtu, najdeš je i na jiném počítači.');
+    }
+    renderChars(); mirror();
+  }, () => { clearTimeout(timer); store = null; note('Ukládání na účet teď nejde, postavy se ukládají jen v tomto prohlížeči.'); });
+}
+
+/* ---------- boot ---------- */
+function start(data) {
+  try {
+    const ls = JSON.parse(localStorage.getItem('kh-grid') || 'null');
+    for (const v of [data.grid, ls]) if (Array.isArray(v) && v.length === N * N) bootCands.push(g2s(v.map(c => COLORS[c] ? c : '')));
+    if (bootCands.length) grid = s2g(bootCands[0]);
+  } catch (e) {}
+  chars = localChars(); renderChars();
+  if (data.score) { score = data.score; $('sc').textContent = score; }
+  if (data.speed) $('spd').value = data.speed;
+  if (data.size) $('siz').value = data.size;
+  if (data.seed) seed = data.seed;
+  buildSprite(); drawEd(); resizePlay();
+  fig.focus({preventScroll: true});
+  requestAnimationFrame(t => { prev = t; requestAnimationFrame(frame); });
+  initStore();
+}
+window.claude?.hot?.snapshot?.(() => ({grid, score, speed: +$('spd').value, size: +$('siz').value, seed}));
+const retheme = () => { readTones(); drawEd(); };
+const tm = matchMedia('(prefers-color-scheme: dark)');
+tm.addEventListener?.('change', retheme);
+const themeMO = new MutationObserver(retheme); themeMO.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
