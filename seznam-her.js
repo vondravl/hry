@@ -12,6 +12,26 @@
  */
 const SEZNAM_HER = [
   {
+    slozka: 'kostickar',
+    nazev: 'Kostičkář – Údolí cihel',
+    popis: 'Posbírej cihly, postav si cestu k vlajce a umyj Velkého Bahňáka.',
+    ikona: '🧱',
+    barva: '#b5562b',
+    autori: [], // doplnit přezdívky autorů
+    rok: 2026,
+    rekordy: [{ klic: 'kostickar/nejrychleji', nazev: 'Nejrychlejší k vlajce', jednotka: ' s', desetin: 1 }],
+  },
+  {
+    slozka: 'kapitan-zvon',
+    nazev: 'Kapitán Zvon – Útok záchodounů',
+    popis: 'Se zvonem na záchod proti záchodounům: sbírej mince a kup si pomocníky.',
+    ikona: '🪠',
+    barva: '#6c4bd8',
+    autori: [], // doplnit přezdívky autorů
+    rok: 2026,
+    rekordy: [{ klic: 'kapitan-zvon/mince', nazev: 'Nejvíc mincí', jednotka: ' 🪙' }],
+  },
+  {
     slozka: 'zabak-vs-stromek',
     nazev: 'Žabák vs. Stromek',
     popis: 'Vánoční kvákaná: skákej po sněhu a kuňkáním poraz zlobivý stromek.',

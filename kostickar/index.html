@@ -1,0 +1,995 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kostičkář – Údolí cihel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jersey+15&display=swap" rel="stylesheet">
+<style>
+  html, body { block-size: 100%; margin: 0; background: #10182c; overflow: hidden; }
+  body { display: grid; place-items: center; }
+  canvas { inline-size: min(100vw, 100vh * 16 / 9); aspect-ratio: 16 / 9; display: block; }
+  .fonts { position: absolute; opacity: 0; pointer-events: none; font-family: 'Jersey 15'; }
+</style>
+<script src="../spolecne/hrac.js"></script>
+<script src="../spolecne/rekordy.js"></script>
+</head>
+<body>
+<canvas id="hra" width="960" height="540"></canvas>
+<div class="fonts">a</div>
+<script>
+'use strict';
+
+// ---------------------------------------------------------------- settings
+const W = 960, H = 540, T = 36, ROWS = 15, GRAVITY = 1800, MAX_HP = 5;
+const SPEED = 210, JUMP = 555;
+const FONT = '"Jersey 15", "Courier New", monospace';
+const INK = '#14141c';
+
+// colours you can draw with ('.' = empty); the first four give a bonus
+const PALETTE = {
+  r: '#e23b3b', b: '#3d7be0', g: '#3fae4a', y: '#ffd23f',
+  s: '#f6c9a0', n: '#7a4a22', k: '#22222c', w: '#ffffff',
+};
+const BONUS_COLOURS = ['r', 'b', 'g', 'y'];   // red heart, blue jump, green speed, yellow bricks
+
+const TEXTS = {
+  cs: {
+    title: 'KOSTIČKÁŘ', sub: 'Posbírej cihly a postav si cestu k vlajce!',
+    play: 'HRÁT', skins: 'POSTAVIČKA', back: 'ZPĚT', done: 'HOTOVO',
+    keys1: 'Šipky = chůze  ·  Mezerník = skok  ·  C = postav kostku  ·  1–7 = druh kostky',
+    creative: 'TVOŘENÍ', newWorld: 'NOVÝ SVĚT', sure: 'OPRAVDU?',
+    hudCreative: 'Myš = stav a bourej  ·  1–7 = druh kostky  ·  C a X fungují taky',
+    keys2: 'Q = stříkni vodu  ·  X = kopej hlínu a cihly  ·  Esc = menu',
+    hud: 'C = postav  ·  X = kopej a seber  ·  ↓ + X = kopej dolů  ·  Q = voda',
+    tipMud: 'bahňáky umyj vodou (Q)', hintWash: 'Stiskni Q a umyj bahňáka vodou!',
+    hintBoss: 'Nejdřív umyj Velkého Bahňáka!', boss: 'VELKÝ BAHŇÁK', washed: 'Umyto bahňáků',
+    tipHeart: 'sbírej srdíčka', tipBrick: 'sbírej cihly a stav', tipTrap: 'pozor na bodláky a lávu',
+    pick: 'VYBER SI POSTAVIČKU', chosen: 'VYBRÁNO', draw: 'KRESLIT', drawOwn: 'nakresli si vlastní!',
+    names: ['Rubín', 'Modrásek', 'Lístek', 'Zlatík', 'Moje'],
+    editor: 'NAKRESLI SI POSTAVIČKU', clear: 'SMAZAT', template: 'VZOR', erase: 'guma',
+    editorTip: 'Barva, které je nejvíc (červená, modrá, zelená, žlutá), ti dá bonus!',
+    bonus: 'BONUS', bonus_r: '+1 srdíčko', bonus_b: 'vyšší skok', bonus_g: 'rychlejší běh',
+    bonus_y: '+2 cihly', bonus_none: 'zatím žádný',
+    levelName: 'ÚDOLÍ CIHEL', hintBuild: 'Stiskni C a postav cihlu!', hintNoBricks: 'Cihly se zase objeví – vrať se pro ně',
+    win: 'JSI V CÍLI!', winInfo: 'Bahňák je čistý a vlajka je tvoje.', over: 'AU! ZKUS TO ZNOVU',
+    time: 'Čas', built: 'Postaveno cihel', again: 'ZNOVU', menu: 'MENU',
+  },
+  en: {
+    title: 'BLOCKSMITH', sub: 'Collect bricks and build your way to the flag!',
+    play: 'PLAY', skins: 'CHARACTER', back: 'BACK', done: 'DONE',
+    keys1: 'Arrows = walk  ·  Space = jump  ·  C = place a block  ·  1–7 = block kind',
+    creative: 'CREATIVE', newWorld: 'NEW WORLD', sure: 'SURE?',
+    hudCreative: 'Mouse = build and dig  ·  1–7 = block kind  ·  C and X work too',
+    keys2: 'Q = splash water  ·  X = dig dirt and bricks  ·  Esc = menu',
+    hud: 'C = build  ·  X = dig and take  ·  ↓ + X = dig down  ·  Q = water',
+    tipMud: 'wash the mudlings with water (Q)', hintWash: 'Press Q to wash the mudling!',
+    hintBoss: 'Wash Big Muddy first!', boss: 'BIG MUDDY', washed: 'Mudlings washed',
+    tipHeart: 'collect hearts', tipBrick: 'collect bricks and build', tipTrap: 'mind the spikes and lava',
+    pick: 'PICK YOUR CHARACTER', chosen: 'CHOSEN', draw: 'DRAW', drawOwn: 'draw your own!',
+    names: ['Ruby', 'Bluebell', 'Leafy', 'Goldie', 'Mine'],
+    editor: 'DRAW YOUR CHARACTER', clear: 'CLEAR', template: 'TEMPLATE', erase: 'eraser',
+    editorTip: 'The colour you use most (red, blue, green, yellow) gives you a bonus!',
+    bonus: 'BONUS', bonus_r: '+1 heart', bonus_b: 'higher jump', bonus_g: 'faster run',
+    bonus_y: '+2 bricks', bonus_none: 'none yet',
+    levelName: 'BRICK VALLEY', hintBuild: 'Press C to place a brick!', hintNoBricks: 'Bricks come back – go and get them',
+    win: 'YOU MADE IT!', winInfo: 'Big Muddy is clean and the flag is yours.', over: 'OUCH! TRY AGAIN',
+    time: 'Time', built: 'Bricks placed', again: 'AGAIN', menu: 'MENU',
+  },
+};
+
+// ---------------------------------------------------------------- skins (8 x 12 pixels, edit me!)
+const SKINS = [
+  ['.nnnnnn.', '.nssssn.', '.skssks.', '.ssssss.', 'rrrrrrrr', 'srrrrrrs',
+    'srrrrrrs', 'srrrrrrs', '.rrrrrr.', '.bb..bb.', '.bb..bb.', '.nn..nn.'],
+  ['.yyyyyy.', '.yssssy.', '.skssks.', '.ssssss.', 'bbbbbbbb', 'sbbwwbbs',
+    'sbbbbbbs', 'sbbbbbbs', '.bbbbbb.', '.kk..kk.', '.kk..kk.', '.kk..kk.'],
+  ['.gggggg.', 'gggggggg', 'gskssksg', '.ssssss.', 'gggggggg', 'sggnnggs',
+    'sggggggs', 'sggggggs', '.nnnnnn.', '.nn..nn.', '.nn..nn.', '.kk..kk.'],
+  ['...rr...', '.yyyyyy.', '.ywkkwy.', '.yyyyyy.', 'kyyyyyyk', 'kyybbyyk',
+    'kyyyyyyk', '.yyyyyy.', '.yyyyyy.', '.kk..kk.', '.kk..kk.', '.ww..ww.'],
+];
+// mudlings: muddy and sleepy until you splash them with water, then clean and happy
+const MUDLING = ['.mmmmmm.', '.mggggm.', '.gkggkg.', '.gguugg.', 'tttttttt', 'gttttttg',
+  'gttttttg', 'gttttttg', '.tttttt.', '.pp..pp.', '.pp..pp.', '.mm..mm.'];
+const BIG_MUDDY = ['c.c..c.c', 'cccccccc', ...MUDLING.slice(2)];
+const MUDDY = { m: '#5a4326', g: '#7da453', k: '#22222c', u: '#7da453', t: '#5f7a52', p: '#4a4a3a', c: '#8a7a2a' };
+const CLEAN = { m: '#b5651d', g: '#f6c9a0', k: '#22222c', u: '#d9534f', t: '#ff8fb1', p: '#3d7be0', c: '#ffd23f' };
+const BOSS_HP = 5;
+const CUSTOM = SKINS.length;                   // index of "my own" skin
+const EMPTY_SKIN = Array(12).fill('........');
+
+// ---------------------------------------------------------------- level (edit me!)
+// every character is one block, 15 rows high:
+//   # dirt (grass on top, can be dug)   S stone (cannot)   ~ lava   ^ spikes
+//   o brick to collect      h heart   m spiky walker
+//   z mudling (muddy sleepwalker)     K the big muddy boss
+//   P player start          G goal flag
+const LEVEL = {
+  map: [
+    '                                                                                                                ',
+    '                                                                                                                ',
+    '                                                                                                                ',
+    '                                                                                                                ',
+    '                                                                                                                ',
+    '                                                                                                                ',
+    '                                                                                      h             K       G   ',
+    '                           ooooo z            h ^^                                ##############################',
+    '                 h      ##############      ########                              ##############################',
+    '                SSS     ##############      ########                              ##############################',
+    '                        ##############      ##########                            ##############################',
+    '  P   ooo   ^^          ##############      ##########      m    S ooooo ^^   z   ##############################',
+    '######################################~~~~~~####################################################################',
+    '######################################~~~~~~####################################################################',
+    'SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS~~~~~~SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS',
+  ],
+  bossFrom: 90, bossTo: 106,          // columns the boss stays between
+};
+
+// ---------------------------------------------------------------- state
+const canvas = document.getElementById('hra');
+const ctx = canvas.getContext('2d');
+const keys = new Set();
+let pressed = new Set();
+let buttons = [];
+const mouse = { x: 0, y: 0, down: false };
+let scene = 'menu';
+/* rekordy: nejrychlejší průchod údolím, pro každého hráče zvlášť */
+const HRA = 'kostickar/nejrychleji';
+let sinSlavy = [];
+const nactiRekordy = async () => { sinSlavy = await Rekordy.top(HRA, 3); };
+nactiRekordy();
+addEventListener('hrac-zmena', nactiRekordy);
+let clock = 0;
+let lang = 'cs';
+let save = { skin: 0, custom: EMPTY_SKIN };
+let game = null;
+let brush = 'r';
+let templateNo = 0;
+
+function load() {
+  try {
+    lang = localStorage.getItem('kostky.lang') || 'cs';
+    save = { ...save, ...JSON.parse(localStorage.getItem('kostky.save') || '{}') };
+  } catch { /* play without saving */ }
+  const ok = Array.isArray(save.custom) && save.custom.length === 12
+    && save.custom.every((row) => typeof row === 'string' && row.length === 8);
+  if (!ok) save.custom = EMPTY_SKIN;
+  if (!(save.skin >= 0 && save.skin <= CUSTOM)) save.skin = 0;
+}
+function store() {
+  try {
+    localStorage.setItem('kostky.lang', lang);
+    localStorage.setItem('kostky.save', JSON.stringify(save));
+  } catch { /* play without saving */ }
+}
+const t = (key) => TEXTS[lang][key];
+
+const hasPixels = (rows) => rows.some((row) => /[^.]/.test(row));
+const skinRows = (i) => (i === CUSTOM ? save.custom : SKINS[i]);
+function currentSkin() {
+  return save.skin === CUSTOM && !hasPixels(save.custom) ? SKINS[0] : skinRows(save.skin);
+}
+function colourCounts(rows) {
+  const n = { r: 0, b: 0, g: 0, y: 0 };
+  for (const ch of rows.join('')) if (ch in n) n[ch] += 1;
+  return n;
+}
+// the bonus colour used most wins; no bonus colour at all = no bonus
+function bonusOf(rows) {
+  const n = colourCounts(rows);
+  const best = BONUS_COLOURS.reduce((a, c) => (n[c] > n[a] ? c : a));
+  return n[best] > 0 ? best : 'none';
+}
+
+// ---------------------------------------------------------------- sound
+let audio = null;
+function beep(freq, dur = 0.1, type = 'square', slide = 0) {
+  try {
+    audio ??= new AudioContext();
+    const osc = audio.createOscillator(), gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audio.currentTime);
+    if (slide) osc.frequency.linearRampToValueAtTime(freq + slide, audio.currentTime + dur);
+    gain.gain.setValueAtTime(0.06, audio.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audio.currentTime + dur);
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + dur);
+  } catch { /* no sound */ }
+}
+
+// ---------------------------------------------------------------- game setup
+// ----- creative world: free building, saved in the browser
+function defaultWorld() {
+  const cols = 80;
+  const m = Array.from({ length: ROWS }, (_, r) => Array(cols).fill(r >= 14 ? 'S' : r >= 12 ? '#' : ' '));
+  for (const c of [10, 24, 52, 70]) {                                  // trees
+    for (let r = 9; r <= 11; r++) m[r][c] = 'W';
+    for (let r = 6; r <= 8; r++) for (let d = -1; d <= 1; d++) if (r > 6 || d === 0) m[r][c + d] = 'F';
+  }
+  for (let c = 30; c <= 37; c++) m[12][c] = 'D';                       // sand
+  for (let c = 40; c <= 46; c++) {                                     // stone hill
+    for (let r = 11 - Math.min(c - 40, 46 - c, 2); r <= 11; r++) m[r][c] = 'S';
+  }
+  return m.map((row) => row.join(''));
+}
+function loadWorld() {
+  try {
+    const w = JSON.parse(localStorage.getItem('kostky.world'));
+    if (Array.isArray(w) && w.length === ROWS && w.every((row) => typeof row === 'string')) return w;
+  } catch { /* start a fresh world */ }
+  return defaultWorld();
+}
+function storeWorld() {
+  try {
+    localStorage.setItem('kostky.world', JSON.stringify(game.map.map((row) => row.join(''))));
+  } catch { /* play without saving */ }
+}
+
+function newGame(creative = false) {
+  const rows = creative ? loadWorld() : LEVEL.map;
+  const cols = Math.max(...rows.map((row) => row.length));
+  const map = rows.map((row) => row.padEnd(cols).split(''));
+  const g = {
+    map, cols, creative, pick: 0, width: cols * T, under: {}, bricks: [], hearts: [], enemies: [], popups: [], drops: [], boss: null, washed: 0, waterIn: 0,
+    goal: null, camX: 0, time: 0, built: 0, emptyFor: 0, endIn: 0,
+  };
+  let start = { c: 3, r: 10 };
+  map.forEach((row, r) => row.forEach((ch, c) => {
+    const x = c * T, y = r * T;
+    if (ch === 'P') start = { c, r };
+    else if (ch === 'o') g.bricks.push({ x: x + T / 2, y: y + T / 2, c, r });
+    else if (ch === 'h') g.hearts.push({ x: x + T / 2, y: y + T / 2, c, r });
+    else if (ch === 'G') g.goal = { x, y: y - T, w: T, h: T * 2, c, r };
+    else if (ch === 'm') g.enemies.push({ kind: 'walker', x: x + 4, y: y + T - 26, w: 28, h: 26, vx: -60, vy: 0 });
+    else if (ch === 'z') g.enemies.push({ kind: 'mudling', x: x + 6, y: y + T - 36, w: 24, h: 36, vx: -45, vy: 0 });
+    else if (ch === 'K') {
+      g.boss = { kind: 'boss', x, y: y + T - 96, w: 64, h: 96, vx: 0, vy: 0, hp: BOSS_HP, inv: 0, jumpIn: 2, active: false };
+      g.enemies.push(g.boss);
+    }
+    else return;
+    row[c] = ' ';
+  }));
+  const bonus = bonusOf(currentSkin());
+  const hp = 3 + (bonus === 'r' ? 1 : 0);
+  g.player = {
+    x: start.c * T + 6, y: (start.r + 1) * T - 35, w: 24, h: 35, vx: 0, vy: 0, face: 1,
+    onGround: false, coyote: 0, walk: 0, inv: 0, hp, slots: hp, bonus,
+    blocks: creative ? Infinity : bonus === 'y' ? 2 : 0,
+    speed: bonus === 'g' ? 250 : SPEED, jump: bonus === 'b' ? 605 : JUMP,
+  };
+  g.safe = { x: g.player.x, y: g.player.y };
+  game = g;
+  scene = 'play';
+}
+
+// ---------------------------------------------------------------- blocks & physics
+// block kinds you can place (keys 1-7): brick, dirt, stone, wood, leaves, glass, sand
+const BLOCKS = ['B', '#', 'S', 'W', 'F', 'L', 'D'];
+const isSolid = (ch) => BLOCKS.includes(ch);
+function tileAt(c, r) {
+  if (r < 0 || r >= ROWS) return ' ';
+  if (c < 0 || c >= game.cols) return 'S';
+  return game.map[r][c];
+}
+const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+function cellsOf(x, y, w, h) {
+  const out = [];
+  for (let r = Math.floor(y / T); r <= Math.floor((y + h - 0.001) / T); r++) {
+    for (let c = Math.floor(x / T); c <= Math.floor((x + w - 0.001) / T); c++) out.push([c, r]);
+  }
+  return out;
+}
+const hitsSolid = (x, y, w, h) => cellsOf(x, y, w, h).some(([c, r]) => isSolid(tileAt(c, r)));
+
+function moveBody(b, dt) {
+  b.x += b.vx * dt;
+  if (hitsSolid(b.x, b.y, b.w, b.h)) {
+    b.x = b.vx > 0 ? Math.floor((b.x + b.w) / T) * T - b.w : (Math.floor(b.x / T) + 1) * T;
+    b.hitWall = true;
+  }
+  b.vy = Math.min(900, b.vy + GRAVITY * dt);
+  b.y += b.vy * dt;
+  b.onGround = false;
+  if (hitsSolid(b.x, b.y, b.w, b.h)) {
+    if (b.vy > 0) { b.y = Math.floor((b.y + b.h) / T) * T - b.h; b.onGround = true; }
+    else b.y = (Math.floor(b.y / T) + 1) * T;
+    b.vy = 0;
+  }
+}
+
+const feetRow = (p) => Math.floor((p.y + p.h - 1) / T);
+const frontCol = (p) => Math.floor((p.x + p.w / 2) / T) + p.face;
+function thingIn(c, r) {
+  const g = game;
+  return g.bricks.some((o) => !o.got && o.c === c && o.r === r)
+    || g.hearts.some((o) => !o.got && o.c === c && o.r === r)
+    || (!!g.goal && g.goal.c === c && (g.goal.r === r || g.goal.r - 1 === r));
+}
+
+// where C puts the next brick: a bridge over a hole first, otherwise a step in front,
+// otherwise on top of the step (up to three high)
+function buildSpot() {
+  const p = game.player;
+  if (!p.onGround) return null;
+  const c = frontCol(p), f = feetRow(p);
+  if (c < 0 || c >= game.cols) return null;
+  const free = (r) => r >= 0 && r < ROWS && !isSolid(tileAt(c, r)) && !thingIn(c, r);
+  if (free(f + 1)) return { c, r: f + 1 };
+  for (let r = f; r >= f - 2; r--) if (free(r)) return { c, r };
+  return null;
+}
+
+function placeBrick() {
+  const g = game, p = g.player, s = buildSpot();
+  if (!s || p.blocks <= 0) return beep(140, 0.12, 'sawtooth');
+  const cell = { x: s.c * T, y: s.r * T, w: T, h: T };
+  if (g.enemies.some((e) => overlap(e, cell))) return beep(140, 0.12, 'sawtooth');
+  if (overlap(p, cell)) {                       // step back a little to make room
+    const nx = p.face > 0 ? cell.x - p.w : cell.x + T;
+    if (hitsSolid(nx, p.y, p.w, p.h)) return beep(140, 0.12, 'sawtooth');
+    p.x = nx;
+  }
+  g.under[s.c + ',' + s.r] = g.map[s.r][s.c];
+  g.map[s.r][s.c] = BLOCKS[g.pick];
+  p.blocks -= 1;
+  g.built += 1;
+  if (g.creative) storeWorld();
+  beep(300, 0.07, 'triangle', -80);
+}
+
+// X breaks a block and puts it in your pocket (stone only in creative, never the bottom row):
+// in front at feet level first, then higher, then the floor in front; Down + X digs under you
+function takeBrick() {
+  const g = game, p = g.player, f = feetRow(p), down = keys.has('ArrowDown');
+  const c = down ? Math.floor((p.x + p.w / 2) / T) : frontCol(p);
+  for (const r of down ? [f + 1] : [f, f - 1, f - 2, f + 1]) {
+    const ch = tileAt(c, r), key = c + ',' + r;
+    if (!isSolid(ch) || c < 0 || c >= g.cols || r >= ROWS - 1 || (ch === 'S' && !g.creative)) continue;
+    g.map[r][c] = g.under[key] ?? ' ';
+    delete g.under[key];
+    p.blocks += 1;
+    if (g.creative) storeWorld();
+    return beep(520, 0.07, 'triangle', 120);
+  }
+  beep(140, 0.12, 'sawtooth');
+}
+
+// water does not hurt anybody: it washes the mud off and makes a friend
+function wash(e, dir) {
+  const g = game;
+  if (e.kind === 'boss') {
+    if (e.inv > 0) return;
+    e.hp -= 1;
+    e.inv = 0.6;
+    e.x += dir * 16;
+    if (e.hp > 0) return beep(300, 0.15, 'triangle', 300);
+  }
+  e.clean = true;
+  e.vx = 0;
+  g.washed += 1;
+  g.popups.push({ x: e.x + e.w / 2, y: e.y - 10, text: '✨', life: 1 });
+  beep(520, 0.1, 'triangle', 200); setTimeout(() => beep(880, 0.2, 'triangle', 200), 100);
+}
+
+// creative mode: click an empty square to build there, click a block to break it
+function creativeClick(x, y) {
+  const g = game, c = Math.floor((x + Math.round(g.camX)) / T), r = Math.floor(y / T);
+  if (c < 0 || c >= g.cols || r < 0 || r >= ROWS - 1) return;
+  if (isSolid(g.map[r][c])) { g.map[r][c] = ' '; beep(520, 0.07, 'triangle', 120); }
+  else if (overlap(g.player, { x: c * T, y: r * T, w: T, h: T })) return;
+  else { g.map[r][c] = BLOCKS[g.pick]; g.built += 1; beep(300, 0.07, 'triangle', -80); }
+  storeWorld();
+}
+
+function hurtPlayer() {
+  const p = game.player;
+  if (p.inv > 0 || game.endIn || game.creative) return false;
+  p.hp -= 1;
+  p.inv = 1.5;
+  beep(200, 0.25, 'sawtooth', -120);
+  if (p.hp <= 0) scene = 'over';
+  return true;
+}
+
+function update(dt) {
+  const g = game, p = g.player;
+  g.time += dt;
+
+  // ----- player
+  const dir = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+  p.vx = dir * p.speed;
+  if (dir) { p.face = dir; p.walk += dt * 10; }
+  p.coyote = p.onGround ? 0.08 : p.coyote - dt;
+  if ((pressed.has('Space') || pressed.has('ArrowUp')) && p.coyote > 0) {
+    p.vy = -p.jump;
+    p.coyote = 0;
+    beep(440, 0.12, 'square', 260);
+  }
+  moveBody(p, dt);
+  p.inv = Math.max(0, p.inv - dt);
+  if (pressed.has('KeyC')) placeBrick();
+  if (pressed.has('KeyX')) takeBrick();
+  BLOCKS.forEach((_, i) => { if (pressed.has('Digit' + (i + 1))) g.pick = i; });
+  g.waterIn -= dt;
+  if (pressed.has('KeyQ') && g.waterIn <= 0) {
+    g.waterIn = 0.3;
+    for (const lift of [-230, -150]) {
+      g.drops.push({ x: p.x + p.w / 2 + p.face * 14, y: p.y + 10, w: 10, h: 10, vx: p.face * (430 + lift / 4), vy: lift, life: 0.9 });
+    }
+    beep(900, 0.1, 'sine', -500);
+  }
+  for (const d of g.drops) {
+    d.vy += 900 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.life -= dt;
+    if (hitsSolid(d.x, d.y, d.w, d.h)) d.life = 0;
+    const e = g.enemies.find((o) => !o.clean && overlap(d, o));
+    if (e) { wash(e, Math.sign(d.vx)); d.life = 0; }
+  }
+  g.drops = g.drops.filter((d) => d.life > 0);
+
+  // remember the last spot on real ground (bricks do not count)
+  if (p.onGround) {
+    const r = feetRow(p) + 1;
+    const real = (c) => '#S'.includes(tileAt(c, r));
+    if (real(Math.floor(p.x / T)) && real(Math.floor((p.x + p.w - 1) / T))) g.safe = { x: p.x, y: p.y };
+  }
+
+  // ----- traps
+  const touched = cellsOf(p.x + 3, p.y + 3, p.w - 6, p.h - 3);
+  if (p.y > H + 40 || touched.some(([c, r]) => tileAt(c, r) === '~')) {
+    hurtPlayer();
+    p.x = g.safe.x; p.y = g.safe.y; p.vx = 0; p.vy = 0;
+  } else if (touched.some(([c, r]) => tileAt(c, r) === '^' && p.y + p.h > r * T + 14)) {
+    if (hurtPlayer()) p.vy = -380;
+  }
+  for (const e of g.enemies) {
+    e.hitWall = false;
+    if (e.kind === 'boss') {
+      e.inv = Math.max(0, e.inv - dt);
+      if (!e.active && p.x > (LEVEL.bossFrom - 4) * T) e.active = true;
+      if (e.active && !e.clean && e.onGround) {
+        e.vx = Math.sign(p.x + p.w / 2 - e.x - e.w / 2) * 70;
+        if ((e.jumpIn -= dt) <= 0) { e.vy = -520; e.jumpIn = 2.4; }
+      }
+      moveBody(e, dt);
+      e.x = Math.max(LEVEL.bossFrom * T, Math.min((LEVEL.bossTo + 1) * T - e.w, e.x));
+      if (!e.clean && overlap(p, e) && hurtPlayer()) p.vy = -380;
+      continue;
+    }
+    moveBody(e, dt);
+    if (e.clean) continue;
+    const ahead = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / T);
+    const floorRow = Math.floor((e.y + e.h + 2) / T);
+    if (e.hitWall || (e.onGround && !isSolid(tileAt(ahead, floorRow)))) e.vx = -e.vx;
+    if (overlap(p, e) && hurtPlayer()) p.vy = -380;
+  }
+
+  // ----- things to collect
+  const px = p.x + p.w / 2, py = p.y + p.h / 2;
+  const near = (o) => Math.abs(o.x - px) < 26 && Math.abs(o.y - py) < 30;
+  for (const o of g.bricks) {
+    if (o.got || !near(o)) continue;
+    o.got = true;
+    p.blocks += 1;
+    g.popups.push({ x: o.x, y: o.y - 16, text: '+1', life: 0.7 });
+    beep(700, 0.06); setTimeout(() => beep(1000, 0.08), 50);
+  }
+  for (const o of g.hearts) {
+    if (o.got || !near(o)) continue;
+    o.got = true;
+    p.hp = Math.min(MAX_HP, p.hp + 1);
+    p.slots = Math.max(p.slots, p.hp);
+    g.popups.push({ x: o.x, y: o.y - 16, text: '♥', life: 0.9 });
+    beep(660, 0.1); setTimeout(() => beep(990, 0.16), 90);
+  }
+  // nobody gets stuck: with empty pockets the collected bricks grow back
+  g.emptyFor = p.blocks === 0 ? g.emptyFor + dt : 0;
+  if (g.emptyFor > 1.5) {
+    for (const o of g.bricks) if (o.got && !near(o) && !isSolid(tileAt(o.c, o.r))) o.got = false;
+    g.emptyFor = 0;
+  }
+  g.locked = !!g.boss && !g.boss.clean;
+  if (g.goal && !g.endIn && !g.locked && overlap(p, g.goal)) {
+    g.endIn = 0.8;
+    beep(520, 0.12); setTimeout(() => beep(780, 0.12), 110); setTimeout(() => beep(1040, 0.3), 220);
+  }
+
+  for (const o of g.popups) { o.life -= dt; o.y -= 40 * dt; }
+  g.popups = g.popups.filter((o) => o.life > 0);
+  g.camX += (Math.max(0, Math.min(g.width - W, px - W * 0.42)) - g.camX) * Math.min(1, dt * 8);
+  if (g.endIn && (g.endIn -= dt) <= 0) {
+    scene = 'win';
+    Rekordy.uloz(HRA, Math.round(g.time * 10) / 10, { mensi: true }).then(nactiRekordy);
+  }
+  if (pressed.has('Escape')) scene = 'menu';
+}
+
+// ---------------------------------------------------------------- drawing helpers
+function rect(x, y, w, h, fill) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); }
+function text(str, x, y, size, fill = '#fff', align = 'center', outline = true) {
+  ctx.font = `${Math.round(size * 1.2)}px ${FONT}`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  if (outline) {                 // blocky drop shadow (a stroke would close letters like C)
+    const d = Math.max(2, Math.round(size / 14));
+    ctx.fillStyle = INK;
+    for (const [dx, dy] of [[d, d], [d, 0], [0, d], [-1, -1], [-1, 1], [1, -1]]) ctx.fillText(str, x + dx, y + dy);
+  }
+  ctx.fillStyle = fill; ctx.fillText(str, x, y);
+}
+// a blocky panel: dark border, light top edge, dark bottom edge
+function panel(x, y, w, h, fill, border = 4) {
+  rect(x - border, y - border, w + border * 2, h + border * 2, INK);
+  rect(x, y, w, h, fill);
+  rect(x, y, w, 4, 'rgba(255,255,255,0.28)');
+  rect(x, y + h - 5, w, 5, 'rgba(0,0,0,0.25)');
+}
+function button(x, y, w, h, label, fill, size, onClick) {
+  panel(x, y, w, h, fill);
+  text(label, x + w / 2, y + h / 2 + 1, size);
+  buttons.push({ x, y, w, h, onClick });
+}
+
+// pixel picture from rows of letters; '.' is empty
+function drawPixels(rows, x, y, px, colours, face = 1, step = -1) {
+  if (!rows.length) return;
+  const wide = rows[0].length;
+  const each = (draw) => rows.forEach((row, r) => {
+    for (let c = 0; c < wide; c++) {
+      if (row[c] === '.' || !(row[c] in colours)) continue;
+      const lift = r >= rows.length - 3 && step >= 0 && (c < wide / 2) === (step === 0) ? px : 0;
+      draw(x + (face > 0 ? c : wide - 1 - c) * px, y + r * px - lift, colours[row[c]]);
+    }
+  });
+  each((cx, cy) => rect(cx - 2, cy - 2, px + 4, px + 4, INK));     // outline
+  each((cx, cy, colour) => rect(cx, cy, px, px, colour));
+}
+const drawSkin = (rows, x, y, px, face = 1, walk = -1) =>
+  drawPixels(rows, x, y, px, PALETTE, face, walk < 0 ? -1 : Math.floor(walk) % 2);
+
+const HEART = ['.rr.rr.', 'rwrrrrr', 'rrrrrrr', '.rrrrr.', '..rrr..', '...r...'];
+function drawHeart(x, y, px, full = true) {
+  drawPixels(HEART, x, y, px, full ? { r: '#ff4d5e', w: '#ffd0d6' } : { r: '#4a556e', w: '#4a556e' });
+}
+
+// ---------------------------------------------------------------- block pictures
+function rng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let v = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v;
+    return ((v ^ (v >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function makeTile(seed, base, specks, extra) {
+  const c = document.createElement('canvas');
+  c.width = c.height = T;
+  const x = c.getContext('2d'), rnd = rng(seed);
+  x.fillStyle = base; x.fillRect(0, 0, T, T);
+  for (let i = 0; i < 36; i++) {
+    const v = rnd();
+    if (v > 0.36) continue;
+    x.fillStyle = specks[v < 0.18 ? 0 : 1];
+    x.fillRect((i % 6) * 6, Math.floor(i / 6) * 6, 6, 6);
+  }
+  extra?.(x, rnd);
+  x.fillStyle = 'rgba(0,0,0,0.22)'; x.fillRect(0, T - 2, T, 2); x.fillRect(T - 2, 0, 2, T);
+  x.fillStyle = 'rgba(255,255,255,0.14)'; x.fillRect(0, 0, T, 2); x.fillRect(0, 0, 2, T);
+  return c;
+}
+function grassTop(x, rnd) {
+  x.fillStyle = '#4caf3a'; x.fillRect(0, 0, T, 12);
+  for (let i = 0; i < 6; i++) {
+    if (rnd() < 0.5) x.fillRect(i * 6, 12, 6, 6);
+    if (rnd() < 0.4) { x.fillStyle = '#74d552'; x.fillRect(i * 6, rnd() < 0.5 ? 0 : 6, 6, 6); x.fillStyle = '#4caf3a'; }
+  }
+}
+function brickLines(x) {
+  x.fillStyle = '#f3dcb8';
+  x.fillRect(0, 11, T, 2); x.fillRect(0, 23, T, 2);
+  x.fillRect(17, 0, 2, 11); x.fillRect(8, 13, 2, 10); x.fillRect(26, 13, 2, 10); x.fillRect(17, 25, 2, 11);
+}
+function plankLines(x) {
+  x.fillStyle = '#8a5f2c';
+  for (const y of [8, 17, 26]) x.fillRect(0, y, T, 2);
+  x.fillRect(12, 0, 2, 8); x.fillRect(26, 10, 2, 7); x.fillRect(8, 19, 2, 7); x.fillRect(22, 28, 2, 8);
+}
+function glassShine(x) {
+  x.clearRect(4, 4, T - 8, T - 8);
+  x.fillStyle = 'rgba(190,235,255,0.35)'; x.fillRect(4, 4, T - 8, T - 8);
+  x.fillStyle = '#fff'; x.fillRect(8, 8, 4, 10); x.fillRect(12, 8, 6, 4); x.fillRect(22, 24, 6, 4);
+}
+const four = (make) => [0, 1, 2, 3].map(make);
+const TILES = {
+  dirt: four((i) => makeTile(11 + i, '#8a5a2b', ['#6e4420', '#a06a35'])),
+  grass: four((i) => makeTile(21 + i, '#8a5a2b', ['#6e4420', '#a06a35'], grassTop)),
+  stone: four((i) => makeTile(31 + i, '#8d939c', ['#767c85', '#a5abb4'])),
+  brick: makeTile(41, '#c8602c', ['#b4521f', '#d9743a'], brickLines),
+  wood: makeTile(51, '#b98a4a', ['#a87a3c', '#c99a58'], plankLines),
+  leaves: four((i) => makeTile(61 + i, '#3f9a3a', ['#2f7d2d', '#58b84c'])),
+  glass: makeTile(71, '#dff4ff', ['#dff4ff', '#dff4ff'], glassShine),
+  sand: four((i) => makeTile(81 + i, '#ead9a0', ['#dcc98a', '#f3e6b8'])),
+};
+const PLAIN = { S: 'stone', B: 'brick', W: 'wood', F: 'leaves', L: 'glass', D: 'sand' };
+function blockImage(ch, v = 0) {
+  if (ch === '#') return TILES.grass[v];
+  const tile = TILES[PLAIN[ch]];
+  return Array.isArray(tile) ? tile[v] : tile;
+}
+
+function drawTile(ch, c, r) {
+  const x = c * T, y = r * T, v = (c * 7 + r * 13) % 4;
+  if (ch === '#') ctx.drawImage((isSolid(tileAt(c, r - 1)) ? TILES.dirt : TILES.grass)[v], x, y);
+  else if (ch in PLAIN) ctx.drawImage(blockImage(ch, v), x, y);
+  else if (ch === '~') {
+    const top = tileAt(c, r - 1) !== '~';
+    for (let i = 0; i < 36; i++) {
+      const gx = i % 6, gy = Math.floor(i / 6);
+      const wave = Math.sin(clock * 2.2 + (c * 6 + gx) * 0.9 + (r * 6 + gy) * 1.7);
+      rect(x + gx * 6, y + gy * 6, 6, 6, top && gy === 0 ? '#ffe27a' : wave > 0.55 ? '#ffd23f' : wave > -0.2 ? '#ff8a1c' : '#e8521a');
+    }
+  } else if (ch === '^') {
+    for (let i = 0; i < 3; i++) {
+      const sx = x + i * 12;
+      rect(sx, y + 28, 12, 8, INK); rect(sx + 2, y + 18, 8, 10, INK); rect(sx + 4, y + 10, 4, 8, INK);
+      rect(sx + 2, y + 30, 8, 6, '#aab3bd'); rect(sx + 4, y + 20, 4, 10, '#cfd6dd'); rect(sx + 5, y + 12, 2, 8, '#ffffff');
+    }
+  }
+}
+
+function drawBrickIcon(x, y, size) {
+  rect(x - 2, y - 2, size + 4, size + 4, INK);
+  ctx.drawImage(TILES.brick, x, y, size, size);
+}
+
+function drawEnemy(e) {
+  const x = Math.round(e.x), step = e.clean || e.vx === 0 ? -1 : Math.floor(clock * 5) % 2;
+  const y = Math.round(e.y) - (e.clean ? Math.round(Math.abs(Math.sin(clock * 6 + x)) * 6) : 0);
+  const face = e.clean || e.kind === 'boss' ? Math.sign(game.player.x - e.x) || 1 : Math.sign(e.vx) || 1;
+  if (e.kind === 'mudling') return drawPixels(MUDLING, x, y, 3, e.clean ? CLEAN : MUDDY, face, step);
+  if (e.kind === 'boss') {                              // every splash cleans a bit more of him
+    if (e.inv > 0 && Math.floor(clock * 14) % 2) return;
+    const cleanRows = e.clean ? 12 : Math.floor((BOSS_HP - e.hp) * 12 / BOSS_HP);
+    drawPixels(BIG_MUDDY.slice(cleanRows), x, y + cleanRows * 8, 8, MUDDY, face, step);
+    if (cleanRows) drawPixels(BIG_MUDDY.slice(0, cleanRows), x, y, 8, CLEAN, face, e.clean ? step : -1);
+    return;
+  }
+  drawWalker(e, x, y);
+}
+
+function drawWalker(e, x, y) {
+  const hop = e.clean ? 0 : Math.floor(clock * 6) % 2 * 2;
+  for (let i = 0; i < 3 && !e.clean; i++) { rect(x + 1 + i * 10, y - 8 + hop, 6, 10, INK); rect(x + 3 + i * 10, y - 6 + hop, 2, 8, '#fff'); }
+  rect(x - 2, y + hop, e.w + 4, e.h - hop + 0, INK);
+  rect(x, y + 2 + hop, e.w, e.h - 4 - hop, e.clean ? '#ff9ecb' : '#8b4fd6');
+  rect(x, y + 2 + hop, e.w, 4, e.clean ? '#ffc4e0' : '#a874ea');
+  const look = e.vx > 0 ? 4 : 0;
+  rect(x + 4 + look, y + 9 + hop, 6, 6, '#fff'); rect(x + 14 + look, y + 9 + hop, 6, 6, '#fff');
+  rect(x + 6 + look, y + 11 + hop, 3, 4, INK); rect(x + 16 + look, y + 11 + hop, 3, 4, INK);
+  rect(x + 6, y + 19 + hop, 16, 3, INK);
+  if (e.clean) { rect(x + 4, y + 17, 3, 3, INK); rect(x + 21, y + 17, 3, 3, INK); }
+}
+
+function drawFlag(goal, locked) {
+  const x = goal.x + 14, base = goal.y + goal.h;
+  rect(x - 12, base - 8, 30, 8, INK); rect(x - 10, base - 6, 26, 6, '#ffd23f');
+  rect(x - 2, base - 96, 10, 90, INK); rect(x, base - 94, 6, 88, '#e9edf2');
+  rect(x - 4, base - 104, 14, 12, INK); rect(x - 2, base - 102, 10, 8, '#ffd23f');
+  for (let i = 0; i < 6; i++) {                       // waving chequered flag
+    const dy = Math.round(Math.sin(clock * 5 + i * 0.9) * 3);
+    rect(x + 6 + i * 8, base - 92 + dy, 10, 36, INK);
+    for (let j = 0; j < 4; j++) rect(x + 8 + i * 8, base - 90 + dy + j * 8, 8, 8, (i + j) % 2 ? (locked ? '#8a93a3' : '#ff4d5e') : (locked ? '#c3cad6' : '#fff'));
+  }
+}
+
+// ---------------------------------------------------------------- scenery
+function drawBackdrop(camX) {
+  const bands = ['#6fb9f5', '#7cc2f8', '#8acbfa', '#99d4fb', '#a9dcfc', '#b9e4fd', '#c9ebfe', '#d8f1ff'];
+  bands.forEach((colour, i) => rect(0, i * 68, W, 68, colour));
+  rect(760, 50, 64, 64, '#ffe27a'); rect(770, 60, 44, 44, '#fff3b8');                 // square sun
+  for (let i = 0; i < 6; i++) {                                                       // blocky clouds
+    const x = ((i * 260 - camX * 0.2) % 1560 + 1560) % 1560 - 200, y = 50 + (i * 53) % 130;
+    rect(x, y, 120, 24, '#fff'); rect(x + 24, y - 20, 60, 20, '#fff'); rect(x + 12, y + 24, 84, 10, '#e4f3ff');
+  }
+  const rnd = (n) => rng(n * 977)();
+  for (const [speed, step, colour, height] of [[0.35, 72, '#9fd3a8', 150], [0.6, 48, '#77bd86', 80]]) {
+    const first = Math.floor(camX * speed / step);                                    // stepped hills
+    for (let i = first; i <= first + W / step + 1; i++) {
+      const h = height + Math.floor(rnd(i + step) * 4) * 24;
+      rect(i * step - camX * speed, H - 108 - h, step + 1, h + 108, colour);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- scenes
+function drawGame() {
+  const g = game, p = g.player;
+  drawBackdrop(g.camX);
+  ctx.save();
+  ctx.translate(-Math.round(g.camX), 0);
+  const first = Math.floor(g.camX / T);
+  for (let c = first; c <= first + Math.ceil(W / T) && c < g.cols; c++) {
+    for (let r = 0; r < ROWS; r++) if (g.map[r][c] !== ' ') drawTile(g.map[r][c], c, r);
+  }
+  if (g.goal) drawFlag(g.goal, g.locked);
+  for (const o of g.bricks) if (!o.got) drawBrickIcon(o.x - 11, o.y - 9 + Math.round(Math.sin(clock * 3 + o.x) * 3), 22);
+  for (const o of g.hearts) if (!o.got) drawHeart(o.x - 14, o.y - 12 + Math.round(Math.sin(clock * 3 + o.x) * 3), 4);
+  for (const e of g.enemies) drawEnemy(e);
+  for (const d of g.drops) { rect(d.x - 2, d.y - 2, 14, 14, '#1f5fbf'); rect(d.x, d.y, 10, 10, '#5cc8ff'); rect(d.x + 2, d.y + 2, 4, 4, '#e3f7ff'); }
+  const spot = scene === 'play' && p.blocks > 0 ? buildSpot() : null;
+  if (spot && Math.floor(clock * 3) % 2 === 0) {          // blinking frame: the next brick goes here
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
+    ctx.strokeRect(spot.c * T + 2, spot.r * T + 2, T - 4, T - 4);
+    ctx.setLineDash([]);
+  }
+  if (p.inv <= 0 || Math.floor(clock * 14) % 2) {
+    const moving = p.onGround && p.vx !== 0;
+    drawSkin(currentSkin(), Math.round(p.x), Math.round(p.y) - 1, 3, p.face, moving ? p.walk : p.onGround ? -1 : 0);
+  }
+  for (const o of g.popups) text(o.text, o.x, o.y, 24, o.text === '♥' ? '#ff4d5e' : '#ffd23f');
+  ctx.restore();
+
+  // ----- HUD
+  for (let i = 0; i < p.slots && !g.creative; i++) drawHeart(22 + i * 38, 18, 4, i < p.hp);
+  drawBrickIcon(22, 56, 26);
+  text('× ' + (g.creative ? '∞' : p.blocks), 58, 71, 28, '#fff', 'left');
+  if (p.bonus !== 'none' && !g.creative) {
+    rect(W - 40, 20, 20, 20, INK); rect(W - 37, 23, 14, 14, PALETTE[p.bonus]);
+    text(`${t('bonus')}: ${t('bonus_' + p.bonus)}`, W - 50, 31, 22, '#fff', 'right');
+  }
+  if (scene === 'play') {
+    text(t(g.creative ? 'hudCreative' : 'hud'), W / 2, 66, 18, '#fff');
+    BLOCKS.forEach((ch, i) => {                         // hotbar: which block kind C places
+      const x = W / 2 - BLOCKS.length * 21 + i * 42 + 4, y = H - 46, on = g.pick === i, m = on ? 5 : 3;
+      rect(x - m, y - m, 34 + m * 2, 34 + m * 2, on ? '#fff' : INK);
+      if (ch === 'L') rect(x, y, 34, 34, '#8fb6d6');
+      ctx.drawImage(blockImage(ch), x, y, 34, 34);
+      text(String(i + 1), x + 3, y + 7, 14, '#fff', 'left');
+      buttons.push({ x: x - 4, y: y - 4, w: 42, h: 42, onClick: () => { g.pick = i; } });
+    });
+    if (g.creative) {
+      button(W - 180, 16, 160, 34, t(clock < g.sureUntil ? 'sure' : 'newWorld'), '#c0483f', 18, () => {
+        if (!(clock < g.sureUntil)) { g.sureUntil = clock + 3; return; }
+        try { localStorage.removeItem('kostky.world'); } catch { /* nothing saved */ }
+        newGame(true);
+      });
+    }
+  }
+  if (g.time < 3) {
+    ctx.globalAlpha = Math.min(1, 3 - g.time);
+    text(t(g.creative ? 'creative' : 'levelName'), W / 2, 130, 56, '#ffd23f');
+    ctx.globalAlpha = 1;
+  }
+  const b = g.boss;
+  if (b && b.active && !b.clean) {
+    text(t('boss'), W / 2, H - 104, 24);
+    rect(W / 2 - 164, H - 90, 328, 24, INK); rect(W / 2 - 160, H - 86, 320, 16, '#5a4326');
+    rect(W / 2 - 160, H - 86, 320 * (BOSS_HP - b.hp) / BOSS_HP, 16, '#5cc8ff');
+  } else if (scene !== 'play') { /* no hints on the end screens */ }
+  else if (g.locked && g.goal && overlap(p, g.goal)) text(t('hintBoss'), W / 2, H - 74, 26);
+  else if (g.washed === 0 && g.enemies.some((e) => !e.clean && e.kind !== 'boss' && Math.abs(e.x - p.x) < 320 && Math.abs(e.y - p.y) < 120)) {
+    text(t('hintWash'), W / 2, H - 74, 26, '#bfeaff');
+  } else if (g.built === 0 && p.blocks > 0) text(t('hintBuild'), W / 2, H - 74, 26);
+  else if (scene === 'play' && p.blocks === 0 && g.built > 0 && g.bricks.some((o) => !o.got)) {
+    text(t('hintNoBricks'), W / 2, H - 74, 22, '#ffe9a8');
+  }
+}
+
+function drawLangSwitch() {
+  ['cs', 'en'].forEach((code, i) => {
+    const x = W - 130 + i * 58;
+    panel(x, 22, 46, 32, code === lang ? '#ffd23f' : '#3a5a9b', 3);
+    text(code === 'cs' ? 'CZ' : 'EN', x + 23, 39, 20, code === lang ? INK : '#fff', 'center', false);
+    buttons.push({ x, y: 22, w: 46, h: 32, onClick: () => { lang = code; store(); } });
+  });
+}
+
+function drawMenu() {
+  drawBackdrop(clock * 20);
+  for (let c = 0; c < 27; c++) {
+    ctx.drawImage(TILES.grass[c % 4], c * T, H - T * 2);
+    ctx.drawImage(TILES.dirt[(c + 1) % 4], c * T, H - T);
+  }
+  text(t('title'), W / 2, 84, 96, '#ffd23f');
+  text(t('sub'), W / 2, 150, 26);
+  button(W / 2 - 130, 190, 260, 72, t('play'), '#3fae4a', 48, newGame);
+  button(W / 2 - 130, 280, 260, 50, t('skins'), '#3d7be0', 30, () => { scene = 'skins'; });
+  button(W / 2 - 130, 348, 260, 50, t('creative'), '#e2793b', 30, () => newGame(true));
+
+  const rows = currentSkin();
+  drawSkin(rows, 110, 196, 12, 1, clock * 4);
+  text(t('names')[save.skin], 158, 364, 26);
+  text(`${t('bonus')}: ${t('bonus_' + bonusOf(rows))}`, 158, 392, 20, '#ffe9a8');
+  buttons.push({ x: 100, y: 190, w: 116, h: 216, onClick: () => { scene = 'skins'; } });
+
+  drawHeart(672, 196, 4); text(t('tipHeart'), 716, 209, 19, '#fff', 'left');
+  drawBrickIcon(674, 240, 26); text(t('tipBrick'), 716, 254, 19, '#fff', 'left');
+  ctx.save(); ctx.translate(670, 274); drawTile('^', 0, 0); ctx.restore();
+  text(t('tipTrap'), 716, 298, 19, '#fff', 'left');
+  drawPixels(MUDLING, 676, 326, 3, Math.floor(clock) % 2 ? CLEAN : MUDDY);
+  text(t('tipMud'), 716, 346, 19, '#bfeaff', 'left');
+
+  drawLangSwitch();
+  text(t('keys1'), W / 2, 428, 22);
+  text(t('keys2'), W / 2, 456, 22, '#ffe9a8');
+}
+
+function chooseSkin(i) {
+  if (i === CUSTOM && !hasPixels(save.custom)) return openEditor();
+  save.skin = i;
+  store();
+  beep(600, 0.08);
+}
+
+function drawSkins() {
+  drawBackdrop(clock * 20);
+  text(t('pick'), W / 2, 56, 48, '#ffd23f');
+  for (let i = 0; i <= CUSTOM; i++) {
+    const x = 48 + i * 176, y = 104, rows = skinRows(i), mine = i === CUSTOM;
+    const empty = mine && !hasPixels(rows), on = save.skin === i && !empty;
+    panel(x, y, 160, 316, on ? '#ffe9a8' : '#e9eef5', on ? 8 : 4);
+    if (on) rect(x, y, 160, 6, '#ffd23f');
+    buttons.push({ x, y, w: 160, h: 316, onClick: () => chooseSkin(i) });
+    if (empty) {
+      text('?', x + 80, y + 84, 96, '#9aa7b8');
+      text(t('drawOwn'), x + 80, y + 196, 17, INK, 'center', false);
+    } else {
+      drawSkin(rows, x + 40, y + 20, 10, 1, on ? clock * 4 : -1);
+      text(t('names')[i], x + 80, y + 170, 26, INK, 'center', false);
+      const bonus = bonusOf(rows);
+      if (bonus !== 'none') { rect(x + 68, y + 190, 24, 24, INK); rect(x + 72, y + 194, 16, 16, PALETTE[bonus]); }
+      text(t('bonus_' + bonus), x + 80, y + 232, 18, '#3a4a66', 'center', false);
+    }
+    if (mine) button(x + 20, y + 262, 120, 38, t('draw'), '#e2793b', 24, openEditor);
+    else if (on) text('✔ ' + t('chosen'), x + 80, y + 282, 20, '#2e8a3a', 'center', false);
+  }
+  button(W / 2 - 250, 452, 220, 56, t('back'), '#6c7a92', 32, () => { scene = 'menu'; });
+  button(W / 2 + 30, 452, 220, 56, t('play'), '#3fae4a', 32, newGame);
+}
+
+// ----- drawing editor
+const GRID = { x: 320, y: 84, cell: 32 };
+function openEditor() {
+  scene = 'editor';
+  mouse.down = false;
+}
+function closeEditor() {
+  if (hasPixels(save.custom)) save.skin = CUSTOM;
+  else if (save.skin === CUSTOM) save.skin = 0;
+  store();
+  scene = 'skins';
+}
+function paint(x, y, ch = brush) {
+  const c = Math.floor((x - GRID.x) / GRID.cell), r = Math.floor((y - GRID.y) / GRID.cell);
+  if (c < 0 || c >= 8 || r < 0 || r >= 12 || save.custom[r][c] === ch) return;
+  save.custom = save.custom.map((row, i) => (i === r ? row.slice(0, c) + ch + row.slice(c + 1) : row));
+}
+
+function drawEditor() {
+  rect(0, 0, W, H, '#2b3550');
+  text(t('editor'), W / 2, 42, 40, '#ffd23f');
+  const { x: gx, y: gy, cell } = GRID;
+
+  // paint while the mouse button is held
+  const c = Math.floor((mouse.x - gx) / cell), r = Math.floor((mouse.y - gy) / cell);
+  const inside = c >= 0 && c < 8 && r >= 0 && r < 12;
+  if (mouse.down) paint(mouse.x, mouse.y);
+
+  rect(gx - 6, gy - 6, cell * 8 + 12, cell * 12 + 12, INK);
+  for (let row = 0; row < 12; row++) {
+    for (let col = 0; col < 8; col++) {
+      const ch = save.custom[row][col];
+      rect(gx + col * cell, gy + row * cell, cell, cell, ch === '.' ? ((row + col) % 2 ? '#56617c' : '#4b556e') : PALETTE[ch]);
+    }
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let i = 1; i < 8; i++) { ctx.moveTo(gx + i * cell, gy); ctx.lineTo(gx + i * cell, gy + cell * 12); }
+  for (let i = 1; i < 12; i++) { ctx.moveTo(gx, gy + i * cell); ctx.lineTo(gx + cell * 8, gy + i * cell); }
+  ctx.stroke();
+  if (inside) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.strokeRect(gx + c * cell, gy + r * cell, cell, cell); }
+
+  // colours
+  [...Object.keys(PALETTE), '.'].forEach((ch, i) => {
+    const x = 230, y = gy + i * 43, on = brush === ch;
+    rect(x - (on ? 7 : 4), y - (on ? 7 : 4), 44 + (on ? 14 : 8), 36 + (on ? 14 : 8), on ? '#fff' : INK);
+    rect(x, y, 44, 36, ch === '.' ? '#4b556e' : PALETTE[ch]);
+    if (ch === '.') { text('✕', x + 22, y + 19, 24, '#fff', 'center', false); text(t('erase'), x - 14, y + 19, 18, '#c9d3e6', 'right', false); }
+    buttons.push({ x: x - 6, y: y - 3, w: 56, h: 42, onClick: () => { brush = ch; } });
+  });
+
+  // preview and bonus
+  const px = 620;
+  panel(px, 84, 300, 150, '#8acbfa');
+  ctx.drawImage(TILES.grass[0], px, 198, 300, 36);
+  if (hasPixels(save.custom)) drawSkin(save.custom, px + 30, 90, 9, 1, clock * 4);
+  if (hasPixels(save.custom)) drawSkin(save.custom, px + 190, 162, 3, 1, clock * 4);
+  const counts = colourCounts(save.custom), bonus = bonusOf(save.custom);
+  text(`${t('bonus')}: ${t('bonus_' + bonus)}`, px, 266, 26, bonus === 'none' ? '#c9d3e6' : '#ffd23f', 'left');
+  BONUS_COLOURS.forEach((ch, i) => {
+    const y = 300 + i * 30, on = bonus === ch;
+    rect(px, y - 11, 22, 22, on ? '#fff' : INK); rect(px + 3, y - 8, 16, 16, PALETTE[ch]);
+    rect(px + 32, y - 7, counts[ch] * 3, 14, PALETTE[ch]);
+    text(`${counts[ch]}  ${t('bonus_' + ch)}`, px + 40 + counts[ch] * 3, y + 1, 18, on ? '#fff' : '#aeb9cf', 'left', false);
+  });
+  button(px, 424, 140, 44, t('template'), '#3d7be0', 22, () => {
+    save.custom = SKINS[templateNo % SKINS.length];
+    templateNo += 1;
+  });
+  button(px + 160, 424, 140, 44, t('clear'), '#c0483f', 22, () => { save.custom = EMPTY_SKIN; });
+  button(px, 484, 300, 44, t('done'), '#3fae4a', 28, closeEditor);
+  const tip = t('editorTip'), cut = tip.lastIndexOf(' ', Math.floor(tip.length / 2) + 6);
+  text(tip.slice(0, cut), 300, 494, 17, '#c9d3e6', 'center', false);
+  text(tip.slice(cut + 1), 300, 516, 17, '#c9d3e6', 'center', false);
+}
+
+function drawEnd(won) {
+  drawGame();
+  rect(0, 0, W, H, 'rgba(8,14,40,0.6)');
+  panel(W / 2 - 250, 110, 500, 360, '#fff6dc', 7);
+  text(won ? t('win') : t('over'), W / 2, 166, 52, won ? '#ffd23f' : '#ff6b6b');
+  if (won) text(t('winInfo'), W / 2, 220, 26, INK, 'center', false);
+  drawSkin(currentSkin(), W / 2 - 190, 240, 6, 1, won ? clock * 6 : -1);
+  const secs = Math.floor(game.time);
+  text(`${t('time')}: ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, W / 2 - 110, 254, 24, INK, 'left', false);
+  text(`${t('built')}: ${game.built}`, W / 2 - 110, 284, 24, INK, 'left', false);
+  text(`${t('washed')}: ${game.washed}`, W / 2 - 110, 314, 24, INK, 'left', false);
+  if (sinSlavy.length) text('🏆 ' + sinSlavy.map((z, i) => `${i + 1}. ${z.jmeno} ${z.hodnota.toFixed(1)} s`).join('   '), W / 2, 350, 20, INK, 'center', false);
+  button(W / 2 - 215, 386, 200, 60, t('again'), '#3fae4a', 34, newGame);
+  button(W / 2 + 15, 386, 200, 60, t('menu'), '#3d7be0', 34, () => { scene = 'menu'; });
+}
+
+// ---------------------------------------------------------------- loop & input
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(1 / 30, (now - last) / 1000);
+  last = now;
+  clock += dt;
+  buttons = [];
+  if (scene === 'play') update(dt);
+  if (scene === 'menu') drawMenu();
+  else if (scene === 'skins') drawSkins();
+  else if (scene === 'editor') drawEditor();
+  else if (scene === 'play') drawGame();
+  else drawEnd(scene === 'win');
+  const ended = scene === 'win' || scene === 'over';
+  if (pressed.has('Enter') && scene !== 'play' && scene !== 'editor') newGame();
+  else if (ended && pressed.has('Space')) newGame();
+  else if (pressed.has('Escape') && scene === 'editor') closeEditor();
+  else if (pressed.has('Escape') && (ended || scene === 'skins')) scene = 'menu';
+  pressed = new Set();
+  requestAnimationFrame(frame);
+}
+
+addEventListener('keydown', (e) => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (!e.repeat) pressed.add(e.code);
+  keys.add(e.code);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); mouse.down = false; });
+function moveMouse(e) {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  if (scene === 'editor' && mouse.down) {       // fast strokes: fill in the cells in between
+    const steps = Math.ceil(Math.hypot(x - mouse.x, y - mouse.y) / 8);
+    for (let i = 1; i < steps; i++) paint(mouse.x + (x - mouse.x) * i / steps, mouse.y + (y - mouse.y) * i / steps);
+  }
+  mouse.x = x; mouse.y = y;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  moveMouse(e);
+  mouse.down = true;
+  const hit = buttons.findLast((b) => mouse.x >= b.x && mouse.x <= b.x + b.w && mouse.y >= b.y && mouse.y <= b.y + b.h);
+  if (hit) hit.onClick();
+  else if (scene === 'play' && game.creative) creativeClick(mouse.x, mouse.y);
+});
+addEventListener('pointermove', moveMouse);
+addEventListener('pointerup', () => { mouse.down = false; if (scene === 'editor') store(); });
+
+load();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
