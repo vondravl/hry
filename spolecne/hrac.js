@@ -17,6 +17,14 @@
  *   - jinak plovoucí dole uprostřed. Jinam: <script … data-odznak="nahore">,
  *     vypnout: data-odznak="zadny".
  * Okno se samo otevře při první návštěvě; vypnout: data-zeptat="ne".
+ *
+ * Světlý / tmavý vzhled si volí každý hráč sám (tlačítko 🌓 ☀️ 🌙 v odznaku).
+ * Tlačítko se ukáže jen ve hře, která umí obojí: má na :root
+ * color-scheme: light dark v <style> PŘED tímto skriptem. Vzhled se nastaví
+ * na <html> jako style.colorScheme (pro light-dark()) a data-theme="light|dark";
+ * "automaticky" obojí smaže a platí nastavení počítače.
+ *   Hrac.motiv()            → 'auto' | 'svetly' | 'tmavy'
+ *   Hrac.nastavMotiv(motiv)
  */
 (() => {
   const KLIC = 'hry:hrac';
@@ -79,7 +87,48 @@
     async zajisti() {
       return Hrac.jmeno() ?? (await otevriOkno());
     },
+    motiv() {
+      const m = cti(KLIC_MOTIVY, {})[klicMotivu()];
+      return MOTIVY.includes(m) ? m : 'auto';
+    },
+    nastavMotiv(motiv) {
+      const vse = cti(KLIC_MOTIVY, {});
+      if (motiv === 'auto' || !MOTIVY.includes(motiv)) delete vse[klicMotivu()];
+      else vse[klicMotivu()] = motiv;
+      zapis(KLIC_MOTIVY, vse);
+      pouzijMotiv();
+    },
   };
+
+  /* ---------- světlý / tmavý vzhled, pro každého hráče zvlášť ---------- */
+  const KLIC_MOTIVY = 'hry:motivy';
+  const MOTIVY = ['auto', 'svetly', 'tmavy'];
+  const klicMotivu = () => Hrac.jmeno()?.toLowerCase() ?? '*';
+  // Umí stránka oba vzhledy? Styly nad tímto skriptem už jsou načtené.
+  const koren = document.documentElement;
+  const umiMotiv = (() => {
+    try {
+      const cs = getComputedStyle(koren).colorScheme;
+      return cs.includes('light') && cs.includes('dark');
+    } catch {
+      return false;
+    }
+  })();
+  function pouzijMotiv() {
+    if (!umiMotiv) return;
+    const m = Hrac.motiv();
+    if (m === 'auto') {
+      koren.style.removeProperty('color-scheme');
+      delete koren.dataset.theme;
+    } else {
+      const s = m === 'tmavy' ? 'dark' : 'light';
+      koren.style.colorScheme = s;
+      koren.dataset.theme = s;
+    }
+    dispatchEvent(new CustomEvent('motiv-zmena', { detail: { motiv: m } }));
+  }
+  pouzijMotiv(); // hned v <head>, ať stránka neblikne špatnými barvami
+  addEventListener('hrac-zmena', pouzijMotiv);
 
   /* ---------- vzhled (vrstva "spolecne": styly hry ji vždy přebijí) ---------- */
   const CSS = `
@@ -234,6 +283,23 @@
       Hrac.zeptej();
     });
     const casti = ['Hraje: ', b, zmenit];
+    if (umiMotiv) {
+      const POPIS = { auto: ['🌓', 'automaticky'], svetly: ['☀️', 'světlý'], tmavy: ['🌙', 'tmavý'] };
+      const [ikona, slovo] = POPIS[Hrac.motiv()];
+      const motiv = document.createElement('button');
+      motiv.type = 'button';
+      motiv.className = 'hrac-motiv';
+      motiv.textContent = ikona;
+      motiv.title = `Vzhled: ${slovo} (klikni pro změnu)`;
+      motiv.setAttribute('aria-label', `Vzhled: ${slovo}`);
+      motiv.addEventListener('click', () => {
+        motiv.blur();
+        Hrac.nastavMotiv(MOTIVY[(MOTIVY.indexOf(Hrac.motiv()) + 1) % MOTIVY.length]);
+        vykresliOdznak(misto);
+        misto.querySelector('.hrac-motiv')?.focus({ focusVisible: false });
+      });
+      casti.push(motiv);
+    }
     if (!jsmeDoma) {
       const zpet = document.createElement('a');
       zpet.href = domu.href;

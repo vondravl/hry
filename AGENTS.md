@@ -60,6 +60,11 @@ global `keydown` listener does not fire while the kid types a name.
 
 - `Hrac.jmeno()`, `await Hrac.zajisti()`, `await Hrac.zeptej()`, `Hrac.hraci()`,
   event `hrac-zmena`.
+- Light/dark per player: `Hrac.motiv()` → `'auto'|'svetly'|'tmavy'`,
+  `Hrac.nastavMotiv(m)`, event `motiv-zmena`. The 🌓 button shows in the badge
+  only if the game's `<style>` (before hrac.js) sets `color-scheme: light dark`
+  on `:root`; the choice lands on `<html>` as `style.colorScheme` and
+  `data-theme="light|dark"`. A game with one fixed look simply doesn't get it.
 - `await Rekordy.uloz(key, value, {mensi})` → `{novyOsobni, predchozi, poradi}`;
   `await Rekordy.top(key, n)`; `await Rekordy.osobni(key)`;
   `await Rekordy.tabulka(key, element, {pocet, jednotka, desetin})`.
